@@ -16,7 +16,29 @@ enum Seed {
 
     static func cat(_ lists: [TagItem]...) -> [TagItem] { lists.flatMap { $0 } }
 
+    static let defaultPaths: [String: [String]] = [
+        "place": ["배경/장소 > 실내", "배경/장소 > 실외", "배경/장소 > 도시", "배경/장소 > 자연", "배경/장소 > 판타지", "배경/장소 > 배경 디테일"],
+        "light": ["효과/연출 > 조명", "효과/연출 > 날씨", "색상/패턴 > 테마"],
+        "outfit": ["의상 > 상의", "의상 > 하의", "의상 > 원피스/드레스", "의상 > 교복", "의상 > 속옷", "의상 > 수영복", "의상 > 코스튬", "의상 > 전통의상", "의상 > 군복/전투복", "의상 > 의상 디테일"],
+        "expression": ["표정/감정 > 표정", "표정/감정 > 감정"],
+        "pose": ["포즈/구도 > 포즈", "표정/감정 > 제스처"],
+        "angle": ["포즈/구도 > 시점/앵글"],
+        "framing": ["포즈/구도 > 프레이밍"],
+        "effect": ["메타 > 구도기법", "효과/연출 > 배경효과"],
+        "detail": ["신체 > 신체 부위", "신체 > 체형", "신체 > 피부", "효과/연출 > 특수_상태"],
+        "legwear": ["액세서리 > 양말/스타킹", "액세서리 > 신발"],
+        "sexmod": ["행동 > 성적행위"],
+    ]
+
     static func rows() -> [Row] {
+        baseRows().map { r in
+            var r = r
+            r.paths = defaultPaths[r.id] ?? []
+            return r
+        }
+    }
+
+    static func baseRows() -> [Row] {
         [
             Row(id: "place", title: "장소", section: "장면", target: .main, multi: false,
                 hint: "메인 칸에 들어가요", danbooru: "tag_group:locations",

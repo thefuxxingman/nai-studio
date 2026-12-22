@@ -1,5 +1,29 @@
 import Foundation
 
+/// Opus V5 사용량 ("N% of Opus Generations remaining")
+struct OpusUsage: Hashable {
+    var percent: Int
+    var purchased: Int
+    var negative: Bool
+    /// 다음 1%가 차기까지 남은 초 (0이면 가득 차서 멈춤)
+    var nextSeconds: Int
+    var fetched: Date
+
+    var total: Int { percent + purchased }
+
+    /// 지금 시각 기준 다음 1%까지 남은 초
+    func remaining(at now: Date = Date()) -> Int {
+        guard nextSeconds > 0 else { return 0 }
+        return max(0, nextSeconds - Int(now.timeIntervalSince(fetched)))
+    }
+
+    static func clock(_ s: Int) -> String {
+        if s <= 0 { return "가득" }
+        let h = s / 3600, m = (s % 3600) / 60
+        return h > 0 ? "\(h)시간 \(m)분" : m > 0 ? "\(m)분 \(s % 60)초" : "\(s)초"
+    }
+}
+
 enum NAIClient {
     static let base = "https://image.novelai.net"
 
@@ -50,6 +74,8 @@ enum NAIClient {
     }
 
     /// 무료 조건(28스텝 이하, 1024×1024 픽셀 이하, 1장)을 넘으면 이유를 돌려준다
+    static func isV5(_ model: String) -> Bool { model.hasPrefix("nai-diffusion-5") }
+
     static func guardCheck(_ s: GenSettings) -> String? {
         let (w, h) = s.dimensions
         if s.steps > 28 { return "스텝 \(s.steps) > 28" }
@@ -71,6 +97,11 @@ enum NAIClient {
     }
 
     static func anlas(token: String) async throws -> Int {
+        try await account(token: token).anlas
+    }
+
+    /// Anlas 잔액과 Opus V5 사용량(usage)을 함께 읽는다
+    static func account(token: String) async throws -> (anlas: Int, usage: OpusUsage?) {
         var req = URLRequest(url: URL(string: base + "/user/subscription")!)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = 30
@@ -78,10 +109,20 @@ enum NAIClient {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw AppError("HTTP \(code) \(errorText(data))") }
         let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        var anlas = 0
         if let d = j["trainingStepsLeft"] as? [String: Any] {
-            return d.values.reduce(0) { $0 + ((($1 as? NSNumber)?.intValue) ?? 0) }
+            anlas = d.values.reduce(0) { $0 + ((($1 as? NSNumber)?.intValue) ?? 0) }
+        } else {
+            anlas = (j["trainingStepsLeft"] as? NSNumber)?.intValue ?? 0
         }
-        return (j["trainingStepsLeft"] as? NSNumber)?.intValue ?? 0
+        var usage: OpusUsage?
+        if let u = j["usage"] as? [String: Any] {
+            let n: (String) -> Int = { k in (u[k] as? NSNumber)?.intValue ?? 0 }
+            usage = OpusUsage(percent: n("percent"), purchased: n("purchasedPercent"),
+                              negative: (u["isNegative"] as? Bool) ?? false,
+                              nextSeconds: n("timeUntilNextPercent"), fetched: Date())
+        }
+        return (anlas, usage)
     }
 
     static func errorText(_ d: Data) -> String {

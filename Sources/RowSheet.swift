@@ -12,10 +12,8 @@ struct RowSheet: View {
     @Environment(\.dismiss) private var dismiss
     let rowID: String
     @State private var query = ""
-    @State private var dan: [Danbooru.Tag] = []
-    @State private var danMsg = ""
-    @State private var page: Danbooru.GroupPage?
-    @State private var loadingGroup = false
+    @Environment(TagDB.self) private var db
+    @State private var open: Set<String> = []
     @State private var editing: TagItem?
     @State private var showSettings = false
 
@@ -98,57 +96,44 @@ struct RowSheet: View {
             }
 
             Section {
-                if !q.isEmpty {
-                    Button { Task { await searchDanbooru() } } label: {
-                        Label("'\(query)' 단부루에서 검색", systemImage: "magnifyingglass")
-                    }
-                }
-                if !row.danbooru.isEmpty && page == nil {
-                    Button { Task { await openGroup(row.danbooru) } } label: {
-                        Label(loadingGroup ? "불러오는 중…" : "주제 둘러보기: \(Danbooru.label(row.danbooru.replacingOccurrences(of: "_", with: " "), nil))", systemImage: "books.vertical")
-                    }
-                }
-                if !danMsg.isEmpty { Text(danMsg).font(.caption).foregroundStyle(.secondary) }
-                if !dan.isEmpty {
-                    FlowLayout(spacing: 6) {
-                        ForEach(dan) { t in danChip(t.pretty, t.post_count, t.category, row, st) }
-                    }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                Text("단부루에서 추가")
-            } footer: {
-                Text("탭하면 이 줄의 칩이 되고 바로 골라져요. 숫자는 게시물 수 (클수록 모델이 잘 알아요)")
-            }
-
-            if let page {
-                Section {
-                    if !page.sub.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack {
-                                ForEach(page.sub) { l in
-                                    Button(l.label + " ›") { Task { await openGroup(l.title) } }
-                                        .buttonStyle(.bordered).controlSize(.small)
-                                }
-                            }
-                        }
-                    }
-                    Button("주제 닫기") { self.page = nil }.font(.caption)
-                } header: {
-                    Text("주제: \(page.title)")
-                }
-                ForEach(page.sections) { sec in
-                    Section(sec.title.isEmpty ? "태그" : sec.title) {
+                TagDBStatusRow()
+                if db.ready && !q.isEmpty {
+                    let found = db.search(query, limit: 60)
+                    if found.isEmpty {
+                        Text("사전에도 없어요").font(.caption).foregroundStyle(.secondary)
+                    } else {
                         FlowLayout(spacing: 6) {
-                            ForEach(sec.tags) { t in danChip(t.tag, t.count, t.category, row, st) }
+                            ForEach(found) { t in dictChip(t, row, st) }
                         }
                         .padding(.vertical, 4)
                     }
                 }
+                if db.ready {
+                    ForEach(row.paths, id: \.self) { p in
+                        DisclosureGroup(isExpanded: Binding(get: { open.contains(p) }, set: { v in if v { open.insert(p) } else { open.remove(p) } })) {
+                            if open.contains(p) {
+                                FlowLayout(spacing: 6) {
+                                    ForEach(db.tags(inPath: p)) { t in dictChip(t, row, st) }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        } label: {
+                            Label(p, systemImage: "books.vertical")
+                        }
+                    }
+                    if row.paths.isEmpty && q.isEmpty {
+                        Text("위 검색창에 영어나 한국어로 찾거나, 메뉴 › 줄 설정에서 분류 경로를 지정하면 여기서 둘러볼 수 있어요")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("태그 사전에서 추가")
+            } footer: {
+                Text("탭하면 이 줄의 칩이 되고 바로 골라져요. 숫자는 단부루 게시물 수 (클수록 모델이 잘 알아요)")
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "칩 찾기 · 단부루 검색어")
-        .onSubmit(of: .search) { Task { await searchDanbooru() } }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "칩 찾기 · 태그 검색 (영어/한국어)")
+        .task { await db.load() }
         .navigationTitle(row.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -192,17 +177,21 @@ struct RowSheet: View {
             }
     }
 
-    private func danChip(_ tag: String, _ count: Int?, _ cat: Int?, _ row: Row, _ st: RowState) -> some View {
-        let text = cat == 1 && !tag.hasPrefix("artist:") ? "artist:" + tag : tag
-        let item = row.items.first { $0.tags == text }
+    private func dictChip(_ t: DictTag, _ row: Row, _ st: RowState) -> some View {
+        let text = Danbooru.promptText(t)
+        let item = row.items.first { normTag($0.tags) == normTag(text) }
         let on = item.map { st.picks.contains($0.id) } ?? false
-        return Chip(text: tag, sub: count.map { Danbooru.kfmt($0) }, on: on, dim: count == 0)
+        return DictChip(tag: t, on: on)
             .onTapGesture {
                 if let item, on {
                     store.toggle(item.id, in: rowID)
                 } else {
-                    store.addTag(tag, category: cat, to: rowID)
+                    store.addTag(t.name, category: t.category, to: rowID)
                 }
+            }
+            .contextMenu {
+                if !t.desc.isEmpty { Text(t.desc) }
+                if !t.alias.isEmpty { Text(t.alias) }
             }
     }
 
@@ -226,28 +215,6 @@ struct RowSheet: View {
         store.setState(rowID, RowState())
     }
 
-    private func searchDanbooru() async {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        danMsg = "검색 중…"
-        do {
-            dan = try await Danbooru.search(q, category: nil)
-            danMsg = dan.isEmpty ? "단부루에도 없어요. 영어 철자를 확인해 보세요" : ""
-        } catch {
-            danMsg = error.localizedDescription
-        }
-    }
-
-    private func openGroup(_ title: String) async {
-        loadingGroup = true
-        defer { loadingGroup = false }
-        do {
-            page = try await Danbooru.group(title)
-            danMsg = ""
-        } catch {
-            danMsg = "주제를 불러오지 못했어요: \(error.localizedDescription)"
-        }
-    }
 }
 
 struct ItemEditor: View {
@@ -352,11 +319,14 @@ struct RowSettingsForm: View {
                 } footer: {
                     Text("고르면 그 줄이 켜져 있을 때만 이 줄이 쓰여요")
                 }
-                Section("단부루 주제") {
-                    TextField("예: tag_group:posture", text: b(\.danbooru, ""))
-                    NavigationLink("목록에서 고르기") {
-                        GroupPicker { title in b(\.danbooru, "").wrappedValue = title }
+                Section {
+                    NavigationLink {
+                        PathPicker(rowID: rowID)
+                    } label: {
+                        LabeledContent("분류 경로", value: "\(store.lib.rows.first { $0.id == rowID }?.paths.count ?? 0)개")
                     }
+                } footer: {
+                    Text("줄을 열었을 때 둘러볼 태그 사전 분류예요. 이미지에서 프롬프트를 가져올 때 이 분류의 태그가 이 줄로 들어가요")
                 }
                 Section {
                     Button("이 줄 삭제", role: .destructive) {
@@ -374,37 +344,35 @@ struct RowSettingsForm: View {
     }
 }
 
-struct GroupPicker: View {
-    let onPick: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var sections: [Danbooru.IndexSection] = []
+struct PathPicker: View {
+    @Environment(Store.self) private var store
+    @Environment(TagDB.self) private var db
+    let rowID: String
     @State private var q = ""
-    @State private var msg = "불러오는 중…"
+
+    private var current: [String] { store.lib.rows.first { $0.id == rowID }?.paths ?? [] }
+
+    private func toggle(_ p: String) {
+        guard let i = store.rowIndex(rowID) else { return }
+        if let k = store.lib.rows[i].paths.firstIndex(of: p) { store.lib.rows[i].paths.remove(at: k) } else { store.lib.rows[i].paths.append(p) }
+    }
 
     var body: some View {
         List {
-            if !msg.isEmpty { Text(msg).foregroundStyle(.secondary) }
-            ForEach(sections) { s in
-                let low = q.lowercased()
-                let gs = s.groups.filter { low.isEmpty || $0.label.lowercased().contains(low) }
-                if !gs.isEmpty {
-                    Section(s.title) {
-                        ForEach(gs) { g in
-                            Button(g.label) { onPick(g.title); dismiss() }
-                        }
+            TagDBStatusRow()
+            ForEach(db.paths.filter { q.isEmpty || $0.contains(q) }, id: \.self) { p in
+                Button { toggle(p) } label: {
+                    HStack {
+                        Image(systemName: current.contains(p) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(current.contains(p) ? Theme.accent : Color.secondary)
+                        Text(p).foregroundStyle(Color.primary)
                     }
                 }
             }
         }
-        .searchable(text: $q, prompt: "주제 이름 (영어)")
-        .navigationTitle("단부루 주제")
-        .task {
-            do {
-                sections = try await Danbooru.groupIndex()
-                msg = sections.isEmpty ? "목록이 비어 있어요" : ""
-            } catch {
-                msg = error.localizedDescription
-            }
-        }
+        .searchable(text: $q, prompt: "예: 포즈, 의상")
+        .navigationTitle("분류 경로")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await db.load() }
     }
 }

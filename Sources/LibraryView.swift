@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
     @State private var presetName = ""
     @State private var photo: PhotosPickerItem?
     @State private var importing = false
@@ -69,7 +70,7 @@ struct LibraryView: View {
                 } header: {
                     Text("가져오기")
                 } footer: {
-                    Text("NAI에서 만든 PNG 원본에 남아 있는 프롬프트를 새 프리셋으로 만들어요. 유저스크립트 백업은 캐릭터·카테고리(줄)·와일드카드·프리셋을 합쳐요")
+                    Text("NAI PNG 원본의 프롬프트를 캐릭터·줄·아티스트·스타일로 나눠 지금 장면에 바로 채워요 (프리셋은 만들지 않아요). 유저스크립트 백업은 캐릭터·카테고리(줄)·와일드카드·프리셋을 합쳐요")
                 }
 
                 Section("백업") {
@@ -124,16 +125,17 @@ struct LibraryView: View {
     }
 
     private func importPNG(_ d: Data) {
-        guard let r = PNGMeta.recipe(from: d, base: store.lib.recipe) else {
+        guard let p = PNGMeta.prompt(from: d) else {
             gen.message = "프롬프트 정보가 없는 이미지예요 (NAI 원본 PNG여야 해요)"
             return
         }
-        let df = DateFormatter()
-        df.dateFormat = "M/d HH:mm"
-        let name = "이미지에서 가져옴 \(df.string(from: Date()))"
-        store.lib.presets.append(Preset(name: name, recipe: r))
-        store.lib.recipe = r
-        gen.message = "'\(name)' 프리셋으로 저장하고 적용했어요"
+        Task {
+            await tagDB.load()
+            var lib = store.lib
+            let rep = Classifier.apply(p, to: &lib, db: tagDB)
+            store.lib = lib
+            gen.message = "장면에 적용했어요 · " + rep.text + (tagDB.ready ? "" : " (태그 사전 없이 분류)")
+        }
     }
 
     private func importScript(_ d: Data) {

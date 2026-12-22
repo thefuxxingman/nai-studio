@@ -34,8 +34,8 @@ enum PNGMeta {
 
     static func isGender(_ s: String) -> Bool { ["girl", "boy", "other"].contains(s.lowercased()) }
 
-    /// NAI가 PNG에 남긴 프롬프트를 장면 구성으로 바꾼다
-    static func recipe(from data: Data, base: Recipe) -> Recipe? {
+    /// NAI가 PNG에 남긴 프롬프트 (메인, 네거티브, 캐릭터별)
+    static func prompt(from data: Data) -> ImportedPrompt? {
         let t = texts(data)
         var j: [String: Any] = [:]
         if let c = t["Comment"], let o = try? JSONSerialization.jsonObject(with: Data(c.utf8)) as? [String: Any] { j = o }
@@ -45,30 +45,32 @@ enum PNGMeta {
         let neg = (v4n?["base_caption"] as? String) ?? (j["uc"] as? String) ?? ""
         let caps = (v4?["char_captions"] as? [[String: Any]]) ?? []
         let ncaps = (v4n?["char_captions"] as? [[String: Any]]) ?? []
-        var slots: [Slot] = []
+        var chars: [ImportedChar] = []
         for (i, c) in caps.enumerated() {
-            let text = c["char_caption"] as? String ?? ""
-            var parts = text.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            var gender = ""
-            if let f = parts.first, isGender(f) { gender = f.lowercased(); parts.removeFirst() }
-            var slot = Slot(gender: gender, role: i == 0 ? .lead : i == 1 ? .partner : .none, charMode: .off,
-                            extra: parts.joined(separator: ", "), uc: i < ncaps.count ? (ncaps[i]["char_caption"] as? String ?? "") : "")
+            var pos = ""
             if let centers = c["centers"] as? [[String: Any]], let ce = centers.first,
                let x = (ce["x"] as? NSNumber)?.doubleValue, let y = (ce["y"] as? NSNumber)?.doubleValue,
                abs(x - 0.5) > 0.01 || abs(y - 0.5) > 0.01 {
-                slot.pos = "\(x),\(y)"
+                pos = "\(x),\(y)"
             }
-            slots.append(slot)
+            chars.append(ImportedChar(prompt: c["char_caption"] as? String ?? "",
+                                      uc: i < ncaps.count ? (ncaps[i]["char_caption"] as? String ?? "") : "",
+                                      pos: pos))
         }
-        var r = base
-        r.head = main
-        r.artist = ""
-        r.style = ""
-        r.neg = neg
-        r.slots = slots
-        r.rows = [:]
-        return r
+        return ImportedPrompt(main: main, neg: neg, chars: chars)
     }
+}
+
+struct ImportedChar {
+    var prompt: String
+    var uc: String
+    var pos: String
+}
+
+struct ImportedPrompt {
+    var main: String
+    var neg: String
+    var chars: [ImportedChar]
 }
 
 /// 유저스크립트(NAI 뽑기 도우미) 백업 JSON을 앱 데이터로 옮긴다

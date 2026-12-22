@@ -15,6 +15,8 @@ final class Generator {
     var batchCount = 0
     var nextAt: Date?
     var anlas: Int?
+    var usage: OpusUsage?
+    var accountError: String?
     var message: String?
     var lastID: String?
     @ObservationIgnored private var batchDone = false
@@ -92,12 +94,31 @@ final class Generator {
         return s
     }
 
+    // MARK: 계정
+
+    func refreshAccount() async {
+        let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        do {
+            let r = try await NAIClient.account(token: token)
+            anlas = r.anlas
+            usage = r.usage
+            accountError = nil
+        } catch {
+            accountError = error.localizedDescription
+        }
+    }
+
+    /// V5 무료 할당량이 바닥났는지 (생성하면 Anlas가 든다)
+    var opusEmpty: Bool { NAIClient.isV5(settings.model) && (usage?.negative ?? false) }
+
     // MARK: 생성
 
     func generateOne() async throws {
         let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw AppError("설정 탭에서 API 토큰을 넣어 주세요") }
         if settings.guardFree, let why = NAIClient.guardCheck(settings) { throw AppError("⛔ 무료 조건 초과: \(why)") }
+        if settings.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
         let c = composition()
         let seed = UInt32.random(in: 1..<UInt32.max)
         let body = NAIClient.body(c, settings, seed: seed)
@@ -120,6 +141,7 @@ final class Generator {
         } catch {
             message = error.localizedDescription
         }
+        await refreshAccount()
     }
 
     func start() {
@@ -158,7 +180,8 @@ final class Generator {
         var why = "완료"
         var sinceBreak = 0
         var nextBreak = Int(rnd(Double(settings.breakEveryMin), Double(settings.breakEveryMax)).rounded())
-        var anlas0: Int?
+        await refreshAccount()
+        var anlas0: Int? = anlas
 
         while !stopRequested {
             if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
@@ -180,17 +203,15 @@ final class Generator {
             }
             loopCount += 1
             sinceBreak += 1
-            if loopCount == 1 || loopCount % 5 == 0 {
-                let got = try? await NAIClient.anlas(token: store.token.trimmingCharacters(in: .whitespacesAndNewlines))
-                if let a = got {
-                    anlas = a
-                    if let a0 = anlas0 {
-                        if a < a0 { why = "Anlas가 줄었어요 (\(a0) → \(a)) — 멈춤"; break }
-                    } else {
-                        anlas0 = a
-                    }
+            await refreshAccount()
+            if let a = anlas {
+                if let a0 = anlas0 {
+                    if a < a0 { why = "Anlas가 줄었어요 (\(a0) → \(a)) — 멈춤"; break }
+                } else {
+                    anlas0 = a
                 }
             }
+            if opusEmpty { why = "Opus V5 할당량이 바닥났어요"; break }
             if settings.mode == "batch" && batchDone { why = "묶음 완료"; break }
             if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
             var wait = rnd(settings.delayMin, settings.delayMax)

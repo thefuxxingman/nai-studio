@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
     @State private var checking = false
     @State private var confirmReset = false
 
@@ -21,6 +22,23 @@ struct SettingsView: View {
                         Spacer()
                         if let a = gen.anlas { Text("Anlas \(a)").foregroundStyle(.secondary) }
                     }
+                    if let u = gen.usage {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text("Opus V5 잔량")
+                                    Spacer()
+                                    Text("\(u.percent)%\(u.purchased > 0 ? " + 구매 \(u.purchased)%" : "")")
+                                        .foregroundStyle(u.negative ? Color.red : Theme.accent)
+                                }
+                                ProgressView(value: Double(min(max(u.percent, 0), 100)), total: 100)
+                                    .tint(u.negative ? .red : Theme.accent)
+                                Text(u.negative ? "바닥났어요 — 지금 V5로 생성하면 Anlas가 들어요" : "다음 1%까지 \(OpusUsage.clock(u.remaining(at: ctx.date)))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let e = gen.accountError { Text(e).font(.caption).foregroundStyle(.red) }
                 } header: {
                     Text("계정")
                 } footer: {
@@ -81,13 +99,12 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button("단부루 캐시 비우기") {
-                        Danbooru.clearCache()
-                        gen.message = "단부루 캐시를 비웠어요"
-                    }
+                    LabeledContent("태그 사전", value: tagDB.ready ? "\(tagDB.count)개 · \(tagDB.version)" : "없음")
+                    TagDBStatusRow()
+                    Button("태그 사전 새로 받기") { Task { await tagDB.download() } }
                     Button("모든 목록·설정 초기화", role: .destructive) { confirmReset = true }
                 } footer: {
-                    Text("초기화해도 갤러리 이미지와 토큰은 남아요")
+                    Text("태그 사전은 thefuxxingman/tagdict 저장소에서 받아요 (한국어 별칭·분류 포함). 초기화해도 갤러리 이미지와 토큰은 남아요")
                 }
             }
             .navigationTitle("설정")
@@ -105,9 +122,11 @@ struct SettingsView: View {
         checking = true
         Task {
             do {
-                let a = try await NAIClient.anlas(token: store.token.trimmingCharacters(in: .whitespacesAndNewlines))
-                gen.anlas = a
-                gen.message = "연결됨 · Anlas \(a)"
+                let r = try await NAIClient.account(token: store.token.trimmingCharacters(in: .whitespacesAndNewlines))
+                gen.anlas = r.anlas
+                gen.usage = r.usage
+                gen.accountError = nil
+                gen.message = "연결됨 · Anlas \(r.anlas)" + (r.usage.map { " · Opus \($0.total)%" } ?? "")
             } catch {
                 gen.message = "연결 실패: \(error.localizedDescription)"
             }

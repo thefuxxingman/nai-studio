@@ -62,9 +62,27 @@ struct Row: Codable, Identifiable, Hashable {
     var hint: String = ""
     /// 이 줄이 켜져 있어야 쓰인다
     var requires: String? = nil
-    /// 단부루 태그 그룹 위키 이름 (예: tag_group:posture)
+    /// (예전 버전 호환용, 쓰지 않음)
     var danbooru: String = ""
     var items: [TagItem] = []
+    /// 태그 사전 분류 경로 (예: "포즈/구도 > 시점/앵글"). 둘러보기와 자동 분류에 쓴다
+    var paths: [String] = []
+}
+
+extension Row {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        title = c.v(.title, "")
+        section = c.v(.section, "")
+        target = c.v(.target, Target.lead)
+        multi = c.v(.multi, false)
+        hint = c.v(.hint, "")
+        requires = c.v(.requires, nil as String?)
+        danbooru = c.v(.danbooru, "")
+        items = c.v(.items, [])
+        paths = c.v(.paths, [])
+    }
 }
 
 struct RowState: Codable, Hashable {

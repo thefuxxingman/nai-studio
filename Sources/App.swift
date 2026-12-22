@@ -13,6 +13,7 @@ struct NAIStudioApp: App {
     @State private var store: Store
     @State private var gallery: Gallery
     @State private var gen: Generator
+    @State private var tagDB = TagDB()
 
     init() {
         let s = Store()
@@ -28,6 +29,7 @@ struct NAIStudioApp: App {
                 .environment(store)
                 .environment(gallery)
                 .environment(gen)
+                .environment(tagDB)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
         }
@@ -37,6 +39,8 @@ struct NAIStudioApp: App {
 struct RootView: View {
     @Environment(Store.self) private var store
     @Environment(Gallery.self) private var gallery
+    @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -53,6 +57,15 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in
             if p != .active { store.saveNow() }
+        }
+        .task { await tagDB.load() }
+        .task(id: phase) {
+            // 화면에 떠 있는 동안 2분마다 Opus 잔량·Anlas 갱신
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                if !gen.running && !gen.busy { await gen.refreshAccount() }
+                try? await Task.sleep(for: .seconds(120))
+            }
         }
     }
 }

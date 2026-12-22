@@ -154,11 +154,18 @@ struct GenBar: View {
                 Button { showPreview = true } label: { Image(systemName: "text.alignleft") }
                     .buttonStyle(.bordered)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    Text(gen.statusText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let u = gen.usage {
+                            Text("Opus \(u.total)%")
+                                .font(.caption.bold())
+                                .foregroundStyle(u.negative ? Color.red : u.total < 10 ? Color.orange : Theme.accent)
+                        }
+                        Text(gen.statusText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 0)
                 Button("1장") { Task { await gen.single() } }

@@ -1,16 +1,48 @@
 import SwiftUI
 
-/// 단부루 태그 검색. 탭할 때마다 onPick(태그, 분류)을 부른다
+/// 태그 사전이 아직 없을 때 보여주는 줄
+struct TagDBStatusRow: View {
+    @Environment(TagDB.self) private var db
+
+    var body: some View {
+        switch db.status {
+        case .ready:
+            EmptyView()
+        case .idle:
+            Button { Task { await db.load() } } label: { Label("태그 사전 불러오기", systemImage: "arrow.down.circle") }
+        case .loading(let m):
+            HStack { ProgressView(); Text(m).font(.caption).foregroundStyle(.secondary) }
+        case .failed(let m):
+            VStack(alignment: .leading, spacing: 6) {
+                Text(m).font(.caption).foregroundStyle(.red)
+                Button("다시 받기") { Task { await db.download() } }
+            }
+        }
+    }
+}
+
+/// 태그 사전 칩: 태그 이름 + 한국어 별칭 + 게시물 수
+struct DictChip: View {
+    let tag: DictTag
+    var on = false
+
+    var body: some View {
+        let ko = tag.firstAlias
+        Chip(text: tag.name, sub: (ko.isEmpty ? "" : ko + " · ") + Danbooru.kfmt(tag.count), on: on, dim: tag.count == 0)
+    }
+}
+
+/// 태그 검색 (영어·한국어). 탭할 때마다 onPick(태그, 분류)
 struct DanbooruSearchView: View {
-    var title = "단부루 태그 찾기"
+    var title = "태그 찾기"
     var initialCategory: Int? = nil
     let onPick: (String, Int) -> Void
 
+    @Environment(TagDB.self) private var db
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var category: Int?
-    @State private var results: [Danbooru.Tag] = []
-    @State private var msg = ""
+    @State private var results: [DictTag] = []
     @State private var picked: Set<String> = []
     @State private var started = false
 
@@ -18,33 +50,41 @@ struct DanbooruSearchView: View {
         NavigationStack {
             List {
                 Section {
+                    TagDBStatusRow()
                     Picker("분류", selection: $category) {
                         ForEach(Danbooru.categories) { c in Text(c.name).tag(c.value) }
                     }
                 } footer: {
-                    Text(msg.isEmpty ? "영어 일부만 써도 돼요. 숫자는 게시물 수 (클수록 모델이 잘 알아요)" : msg)
+                    Text(query.isEmpty ? "영어 일부나 한국어로 찾을 수 있어요 (예: 후배위, 위에서, from above). 숫자는 게시물 수" : results.isEmpty && db.ready ? "결과 없음" : "")
                 }
                 ForEach(results) { t in
                     Button {
-                        onPick(t.pretty, t.category)
+                        onPick(t.name, t.category)
                         picked.insert(t.name)
                     } label: {
-                        HStack {
-                            Text(t.pretty).foregroundStyle(Color.primary)
-                            let cn = Danbooru.categoryName(t.category)
-                            if !cn.isEmpty { Text(cn).font(.caption).foregroundStyle(.secondary) }
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(t.name).foregroundStyle(Color.primary)
+                                    let cn = Danbooru.categoryName(t.category)
+                                    if !cn.isEmpty { Text(cn).font(.caption2).foregroundStyle(.secondary) }
+                                }
+                                if !t.alias.isEmpty { Text(t.alias).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                if !t.desc.isEmpty { Text(t.desc).font(.caption2).foregroundStyle(.tertiary).lineLimit(2) }
+                            }
                             Spacer()
-                            Text(Danbooru.kfmt(t.post_count)).font(.caption).foregroundStyle(.secondary)
-                            if picked.contains(t.name) {
-                                Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                            VStack(alignment: .trailing) {
+                                Text(Danbooru.kfmt(t.count)).font(.caption).foregroundStyle(.secondary)
+                                if picked.contains(t.name) { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
                             }
                         }
                     }
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "예: spread legs")
-            .onSubmit(of: .search) { Task { await run() } }
-            .onChange(of: category) { Task { await run() } }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "예: 후배위, from above")
+            .onChange(of: query) { run() }
+            .onChange(of: category) { run() }
+            .onChange(of: db.status) { run() }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
@@ -54,63 +94,64 @@ struct DanbooruSearchView: View {
                     category = initialCategory
                 }
             }
+            .task { await db.load() }
         }
     }
 
-    private func run() async {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        msg = "검색 중…"
-        do {
-            results = try await Danbooru.search(q, category: category)
-            msg = results.isEmpty ? "결과 없음" : ""
-        } catch {
-            msg = error.localizedDescription
-        }
+    private func run() {
+        results = db.search(query, category: category)
     }
 }
 
-/// 작품명으로 단부루 캐릭터 태그를 모아 가져오기
+/// 작품명(영어·한국어)이나 캐릭터 이름으로 캐릭터 태그 가져오기
 struct CharacterImportView: View {
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var db
     @State private var query = ""
-    @State private var copyrights: [Danbooru.Tag] = []
+    @State private var copyrights: [DictTag] = []
+    @State private var direct: [DictTag] = []
     @State private var copyright: String?
-    @State private var chars: [Danbooru.Tag] = []
+    @State private var chars: [DictTag] = []
     @State private var chosen: Set<String> = []
-    @State private var msg = ""
 
     var body: some View {
         List {
             Section {
-                TextField("작품명 (예: reverse 1999, blue archive)", text: $query)
-                    .onSubmit { Task { await searchCopy() } }
+                TagDBStatusRow()
+                TextField("작품이나 캐릭터 (예: 리버스 1999, 제멜바이스)", text: $query)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                Button("작품 검색") { Task { await searchCopy() } }
+                    .onSubmit { search() }
             } footer: {
-                if !msg.isEmpty { Text(msg) }
+                Text("작품을 고르면 그 작품의 캐릭터가 모두 나와요")
             }
-            if !copyrights.isEmpty {
-                Section("작품 고르기") {
+            if copyright == nil && !copyrights.isEmpty {
+                Section("작품") {
                     ForEach(copyrights) { t in
-                        Button { Task { await load(t.name) } } label: {
+                        Button { open(t.name) } label: {
                             HStack {
-                                Text(t.pretty).foregroundStyle(copyright == t.name ? Theme.accent : Color.primary)
+                                VStack(alignment: .leading) {
+                                    Text(t.name).foregroundStyle(Color.primary)
+                                    if !t.alias.isEmpty { Text(t.alias).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                }
                                 Spacer()
-                                Text(Danbooru.kfmt(t.post_count)).font(.caption).foregroundStyle(.secondary)
+                                Text(Danbooru.kfmt(t.count)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
             }
-            if !chars.isEmpty {
+            let list = copyright == nil ? direct : chars
+            if !list.isEmpty {
                 Section {
-                    Button(allChosen ? "선택 해제" : "전체 선택") {
-                        if allChosen { chosen.removeAll() } else { chosen = Set(chars.filter { !have($0) }.map(\.name)) }
+                    if copyright != nil {
+                        Button("← 작품 목록") { copyright = nil; chars = [] }
                     }
-                    ForEach(chars) { t in
+                    Button(allChosen(list) ? "선택 해제" : "전체 선택") {
+                        if allChosen(list) { chosen.removeAll() } else { chosen = Set(list.filter { !have($0) }.map(\.name)) }
+                    }
+                    ForEach(list) { t in
                         let had = have(t)
                         Button {
                             if chosen.contains(t.name) { chosen.remove(t.name) } else { chosen.insert(t.name) }
@@ -118,15 +159,18 @@ struct CharacterImportView: View {
                             HStack {
                                 Image(systemName: had || chosen.contains(t.name) ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(had ? Color.secondary : chosen.contains(t.name) ? Theme.accent : Color.secondary)
-                                Text(t.pretty).foregroundStyle(had ? Color.secondary : Color.primary)
+                                VStack(alignment: .leading) {
+                                    Text(t.name).foregroundStyle(had ? Color.secondary : Color.primary)
+                                    if !t.alias.isEmpty { Text(t.alias).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                                }
                                 Spacer()
-                                Text(had ? "있음" : Danbooru.kfmt(t.post_count)).font(.caption).foregroundStyle(.secondary)
+                                Text(had ? "있음" : Danbooru.kfmt(t.count)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         .disabled(had)
                     }
                 } header: {
-                    Text(copyright.map { $0.replacingOccurrences(of: "_", with: " ") } ?? "캐릭터")
+                    Text(copyright ?? "캐릭터")
                 }
             }
         }
@@ -137,43 +181,39 @@ struct CharacterImportView: View {
                 Button("\(chosen.count)명 추가") { add() }.disabled(chosen.isEmpty)
             }
         }
+        .task { await db.load() }
     }
 
-    private var allChosen: Bool {
-        let avail = chars.filter { !have($0) }
+    private func allChosen(_ list: [DictTag]) -> Bool {
+        let avail = list.filter { !have($0) }
         return !avail.isEmpty && avail.allSatisfy { chosen.contains($0.name) }
     }
 
-    private func have(_ t: Danbooru.Tag) -> Bool { store.lib.chars.contains { $0.tag == t.pretty } }
+    private func have(_ t: DictTag) -> Bool { store.lib.chars.contains { normTag($0.tag) == t.name } }
 
-    private func searchCopy() async {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        msg = "검색 중…"
-        chars = []
+    private func search() {
         copyright = nil
-        do {
-            copyrights = try await Danbooru.copyrights(q)
-            msg = copyrights.isEmpty ? "못 찾았어요 — 영문 표기로 다시 검색해 보세요" : "작품을 고르세요"
-        } catch {
-            msg = "단부루 접속 실패: \(error.localizedDescription)"
-        }
+        chars = []
+        copyrights = db.search(query, category: 3, limit: 20)
+        direct = db.search(query, category: 4, limit: 60)
     }
 
-    private func load(_ name: String) async {
+    private func open(_ name: String) {
         copyright = name
-        msg = "캐릭터 불러오는 중…"
-        chars = await Danbooru.characters(of: name)
+        chars = db.characters(of: name)
         chosen = []
-        msg = chars.isEmpty ? "캐릭터 태그가 없어요" : "\(chars.count)명 — 추가할 캐릭터를 고르세요"
     }
 
     private func add() {
-        let list = chars.filter { chosen.contains($0.name) && !have($0) }
-        for t in list {
-            store.lib.chars.append(CharacterTag(name: Danbooru.nameFromTag(t.pretty), tag: t.pretty))
+        let all = chars + direct
+        var added = 0
+        for name in chosen {
+            guard let t = all.first(where: { $0.name == name }), !have(t) else { continue }
+            let ko = t.firstAlias
+            store.lib.chars.append(CharacterTag(name: ko.isEmpty ? Danbooru.nameFromTag(t.name) : ko, tag: t.name))
+            added += 1
         }
         chosen = []
-        gen.message = "\(list.count)명 추가했어요"
+        gen.message = "\(added)명 추가했어요"
     }
 }

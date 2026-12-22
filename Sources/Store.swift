@@ -55,6 +55,10 @@ final class Store {
         } else {
             lib = Seed.library()
         }
+        // 예전 저장본: 분류 경로가 없는 기본 줄에 채워 넣는다
+        for i in lib.rows.indices where lib.rows[i].paths.isEmpty {
+            if let p = Seed.defaultPaths[lib.rows[i].id] { lib.rows[i].paths = p }
+        }
     }
 
     private func scheduleSave() {
@@ -109,11 +113,11 @@ final class Store {
     func addTag(_ tag: String, category: Int?, to rowID: String) {
         guard let ri = rowIndex(rowID) else { return }
         let text = category == 1 && !tag.hasPrefix("artist:") ? "artist:" + tag : tag
-        if let it = lib.rows[ri].items.first(where: { $0.tags == text }) {
+        if let it = lib.rows[ri].items.first(where: { normTag($0.tags) == normTag(text) }) {
             if !state(rowID).picks.contains(it.id) { toggle(it.id, in: rowID) }
             return
         }
-        let it = TagItem(label: tag, group: "단부루에서 추가", tags: text)
+        let it = TagItem(label: tag, group: "사전에서 추가", tags: text)
         lib.rows[ri].items.append(it)
         toggle(it.id, in: rowID)
     }
