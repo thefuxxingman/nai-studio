@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.besturz
   developmentLanguage: ko
   deploymentTarget:
-    iOS: "27.0"
+    iOS: "18.0"
 targets:
   NAIStudio:
     type: application

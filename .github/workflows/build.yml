@@ -8,7 +8,7 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       BUILD_NO: ${{ github.run_number }}
@@ -16,6 +16,12 @@ jobs:
       REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "using $X"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -67,7 +73,7 @@ jobs:
                     "localizedDescription": "$MSG",
                     "downloadURL": "https://github.com/$REPO/releases/download/build-$BUILD_NO/NAIStudio.ipa",
                     "size": $SIZE,
-                    "minOSVersion": "27.0"
+                    "minOSVersion": "18.0"
                   }
                 ],
                 "appPermissions": {
