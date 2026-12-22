@@ -9,6 +9,109 @@ struct GalleryView: View {
     @State private var saving = false
     @State private var clean: CleanKind?
     @State private var showStorage = false
+    @State private var sort: Sort = .newest
+    @State private var favOnly = false
+    @State private var charFilter: String?
+    @State private var labelFilter: String?
+
+    enum Sort: String, CaseIterable, Identifiable {
+        case newest, oldest, byChar
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .newest: return "최신순"
+            case .oldest: return "오래된순"
+            case .byChar: return "캐릭터별"
+            }
+        }
+    }
+
+    /// 기록의 라벨에서 캐릭터 이름 ("1: 이름")
+    static func chars(_ r: ImageRecord) -> [String] {
+        r.comp.labels.compactMap { l in
+            guard let m = l.range(of: #"^\d+: "#, options: .regularExpression) else { return nil }
+            return String(l[m.upperBound...])
+        }
+    }
+
+    /// 캐릭터가 아닌 라벨 ("그룹: 칩")
+    static func chips(_ r: ImageRecord) -> [String] {
+        r.comp.labels.filter { $0.range(of: #"^\d+: "#, options: .regularExpression) == nil && $0.contains(": ") }
+            .map { $0.replacingOccurrences(of: #" ×[0-9.]+$"#, with: "", options: .regularExpression) }
+    }
+
+    private var filtered: [ImageRecord] {
+        var list = gallery.items.filter { r in
+            (!favOnly || r.fav)
+                && (charFilter.map { Self.chars(r).contains($0) } ?? true)
+                && (labelFilter.map { Self.chips(r).contains($0) } ?? true)
+        }
+        if sort == .oldest { list.reverse() }
+        return list
+    }
+
+    private var allChars: [String] {
+        var seen: [String: Int] = [:]
+        for r in gallery.items { for c in Self.chars(r) { seen[c, default: 0] += 1 } }
+        return seen.keys.sorted { seen[$0]! > seen[$1]! }
+    }
+
+    /// 그룹 이름 → 칩 라벨들
+    private var allChips: [(String, [String])] {
+        var m: [String: [String: Int]] = [:]
+        var order: [String] = []
+        for r in gallery.items {
+            for l in Self.chips(r) {
+                let parts = l.components(separatedBy: ": ")
+                guard parts.count >= 2 else { continue }
+                if m[parts[0]] == nil { order.append(parts[0]) }
+                m[parts[0], default: [:]][l, default: 0] += 1
+            }
+        }
+        return order.map { g in (g, (m[g] ?? [:]).keys.sorted { (m[g]?[$0] ?? 0) > (m[g]?[$1] ?? 0) }) }
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Menu {
+                    Picker("정렬", selection: $sort) {
+                        ForEach(Sort.allCases) { Text($0.label).tag($0) }
+                    }
+                } label: {
+                    Chip(text: sort.label, sub: "▾", on: false)
+                }
+                Button { favOnly.toggle() } label: { Chip(text: "★만", on: favOnly) }
+                    .buttonStyle(.plain)
+                Menu {
+                    Button("전체") { charFilter = nil }
+                    ForEach(allChars, id: \.self) { c in
+                        Button((charFilter == c ? "✓ " : "") + c) { charFilter = c }
+                    }
+                } label: {
+                    Chip(text: charFilter ?? "캐릭터", sub: "▾", on: charFilter != nil)
+                }
+                Menu {
+                    Button("전체") { labelFilter = nil }
+                    let groups = allChips
+                    ForEach(groups.indices, id: \.self) { i in
+                        Menu(groups[i].0) {
+                            ForEach(groups[i].1, id: \.self) { l in
+                                Button((labelFilter == l ? "✓ " : "") + l.replacingOccurrences(of: groups[i].0 + ": ", with: "")) { labelFilter = l }
+                            }
+                        }
+                    }
+                } label: {
+                    Chip(text: labelFilter ?? "태그", sub: "▾", on: labelFilter != nil)
+                }
+                if favOnly || charFilter != nil || labelFilter != nil {
+                    Button("초기화") { favOnly = false; charFilter = nil; labelFilter = nil }
+                        .font(.caption)
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
 
     enum CleanKind: String, Identifiable {
         case saved, nofav, all, selected
@@ -50,10 +153,35 @@ struct GalleryView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 60)
                     }
-                    LazyVGrid(columns: cols, spacing: 3) {
-                        ForEach(gallery.items) { r in
-                            cell(r)
+                    if !gallery.items.isEmpty { filterBar }
+                    if sort == .byChar {
+                        let list = filtered
+                        let groups = list.reduce(into: [String]()) { acc, r in
+                            let k = Self.chars(r).first ?? "이름 없음"
+                            if !acc.contains(k) { acc.append(k) }
                         }
+                        LazyVGrid(columns: cols, spacing: 3, pinnedViews: [.sectionHeaders]) {
+                            ForEach(groups, id: \.self) { g in
+                                Section {
+                                    ForEach(list.filter { (Self.chars($0).first ?? "이름 없음") == g }) { r in cell(r) }
+                                } header: {
+                                    Text(g).font(.subheadline.bold())
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal)
+                                        .padding(.vertical, 6)
+                                        .background(.bar)
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVGrid(columns: cols, spacing: 3) {
+                            ForEach(filtered) { r in
+                                cell(r)
+                            }
+                        }
+                    }
+                    if !gallery.items.isEmpty && filtered.isEmpty {
+                        Text("조건에 맞는 이미지가 없어요").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 30)
                     }
                 }
                 .padding(.bottom, 20)
@@ -69,8 +197,8 @@ struct GalleryView: View {
                 }
                 if selecting {
                     ToolbarItemGroup(placement: .bottomBar) {
-                        Button(sel.count == gallery.items.count ? "해제" : "전체") {
-                            if sel.count == gallery.items.count { sel.removeAll() } else { sel = Set(gallery.items.map(\.id)) }
+                        Button(sel.count == filtered.count && !sel.isEmpty ? "해제" : "전체") {
+                            if sel.count == filtered.count && !sel.isEmpty { sel.removeAll() } else { sel = Set(filtered.map(\.id)) }
                         }
                         Spacer()
                         Text("\(sel.count)장").font(.caption)

@@ -1,92 +1,66 @@
 import Foundation
 
-/// 처음 설치했을 때의 기본 줄. 프롬프트·캐릭터는 비워 두고, 줄 구조와 일반 칩만 넣는다.
-/// 개인 설정은 보관함 → 앱 데이터 불러오기로 넣는다
+/// 기본 태그 그룹 (Sources/seed.json, tools/make_seed.py로 만든다).
+/// 프롬프트·캐릭터는 비워 두고, 개인 설정은 보관함 → 앱 데이터 불러오기로 넣는다
 enum Seed {
-    static func it(_ id: String, _ label: String, _ tags: String, group: String = "", extra: [Target: String] = [:], needs: [String] = []) -> TagItem {
-        var e: [String: String] = [:]
-        for (k, v) in extra { e[k.rawValue] = v }
-        return TagItem(id: id, label: label, group: group, tags: tags, extra: e, needs: needs)
+    struct File: Decodable {
+        let rows: [Row]
+        let order: [String]
     }
 
-    /// 태그 이름을 그대로 칩 이름으로
-    static func plain(_ prefix: String, _ group: String, _ tags: [String], needs: [String] = []) -> [TagItem] {
-        tags.map { it("\(prefix).\($0)", $0, $0, group: group, needs: needs) }
-    }
+    static let file: File = {
+        guard let u = Bundle.main.url(forResource: "seed", withExtension: "json"),
+              let d = try? Data(contentsOf: u),
+              let f = try? JSONDecoder().decode(File.self, from: d) else { return File(rows: [], order: []) }
+        return f
+    }()
 
-    static func cat(_ lists: [TagItem]...) -> [TagItem] { lists.flatMap { $0 } }
+    static func rows() -> [Row] { file.rows }
 
-    static let defaultPaths: [String: [String]] = [
-        "place": ["배경/장소 > 실내", "배경/장소 > 실외", "배경/장소 > 도시", "배경/장소 > 자연", "배경/장소 > 판타지", "배경/장소 > 배경 디테일"],
-        "light": ["효과/연출 > 조명", "효과/연출 > 날씨", "색상/패턴 > 테마"],
-        "outfit": ["의상 > 상의", "의상 > 하의", "의상 > 원피스/드레스", "의상 > 교복", "의상 > 속옷", "의상 > 수영복", "의상 > 코스튬", "의상 > 전통의상", "의상 > 군복/전투복", "의상 > 의상 디테일"],
-        "expression": ["표정/감정 > 표정", "표정/감정 > 감정"],
-        "pose": ["포즈/구도 > 포즈", "표정/감정 > 제스처"],
-        "angle": ["포즈/구도 > 시점/앵글"],
-        "framing": ["포즈/구도 > 프레이밍"],
-        "effect": ["메타 > 구도기법", "효과/연출 > 배경효과"],
-        "detail": ["신체 > 신체 부위", "신체 > 체형", "신체 > 피부", "효과/연출 > 특수_상태"],
-        "legwear": ["액세서리 > 양말/스타킹", "액세서리 > 신발"],
-        "sexmod": ["행동 > 성적행위"],
-    ]
-
-    static func rows() -> [Row] {
-        baseRows().map { r in
-            var r = r
-            r.paths = defaultPaths[r.id] ?? []
-            return r
-        }
-    }
-
-    static func baseRows() -> [Row] {
-        [
-            Row(id: "place", title: "장소", section: "장면", target: .main, multi: false,
-                hint: "메인 칸에 들어가요", danbooru: "tag_group:locations",
-                items: plain("place", "", ["indoors", "outdoors", "bedroom", "classroom", "city", "beach", "forest", "simple background"])),
-            Row(id: "light", title: "조명·분위기", section: "장면", target: .main, multi: true,
-                items: plain("light", "", ["backlighting", "sunlight", "night", "warm lighting", "dim lighting"])),
-            Row(id: "outfit", title: "옷차림", section: "외형", target: .lead, multi: false,
-                hint: "비워두면 캐릭터 기본 의상이에요. 다른 옷을 입힐 때만 고르세요", danbooru: "tag_group:attire",
-                items: plain("outfit", "", ["school uniform", "casual", "dress", "hoodie"])),
-            Row(id: "expression", title: "표정", section: "얼굴", target: .lead, multi: true,
-                danbooru: "tag_group:face_tags",
-                items: plain("expression", "", ["smile", "blush", "open mouth", "closed mouth", "expressionless"])),
-            Row(id: "gaze", title: "시선", section: "얼굴", target: .lead, multi: false,
-                items: plain("gaze", "", ["looking at viewer", "looking back", "looking away", "looking down", "looking up", "closed eyes"])),
-            Row(id: "pose", title: "자세", section: "몸", target: .lead, multi: true,
-                danbooru: "tag_group:posture",
-                items: cat(plain("pose", "몸", ["standing", "sitting", "kneeling", "lying", "squatting"]),
-                           plain("pose", "손·팔", ["arms up", "arms behind back", "hand on own chest"]))),
-            Row(id: "angle", title: "구도 · 각도", section: "구도", target: .mainEnd, multi: false,
-                hint: "카메라가 어디서 보나. 메인 맨 끝에 들어가요", danbooru: "tag_group:image_composition",
-                items: plain("angle", "", ["from above", "from below", "from side", "from behind", "straight-on"])),
-            Row(id: "framing", title: "구도 · 범위", section: "구도", target: .mainEnd, multi: false,
-                hint: "몸이 화면에 얼마나 담기나",
-                items: plain("framing", "", ["close-up", "portrait", "upper body", "cowboy shot", "full body", "wide shot"])),
-            Row(id: "effect", title: "구도 · 연출", section: "구도", target: .mainEnd, multi: true,
-                hint: "화면을 기울이거나 왜곡하는 효과. 필요할 때만",
-                items: plain("effect", "", ["dutch angle", "fisheye", "foreshortening", "depth of field"])),
-            Row(id: "focus", title: "포커스", section: "구도", target: .lead, multi: true,
-                hint: "무엇을 강조하나. 주인공 칸에 들어가요",
-                items: plain("focus", "", ["eye focus", "hand focus", "solo focus"])),
-            Row(id: "detail", title: "세부 묘사", section: "세부", target: .lead, multi: true,
-                items: plain("detail", "", ["sweat", "tears", "steam", "shiny skin"])),
-        ]
+    static var defaultPaths: [String: [String]] {
+        var m: [String: [String]] = [:]
+        for r in file.rows { m[r.id] = r.paths }
+        m["sexmod"] = m["sexmod"] ?? ["행동 > 성적행위"]
+        return m
     }
 
     static func library() -> Library {
-        Library(
+        var lib = Library(
             chars: [],
             rows: rows(),
             wild: [],
-            recipe: Recipe(
-                head: "1girl",
-                artist: "",
-                style: "",
-                neg: "",
-                slots: [Slot(gender: "girl", role: .lead, charMode: .off)],
-                rows: [:]
-            )
+            recipe: Recipe(main: "1girl", neg: "", slots: [Slot(gender: "girl", role: .lead, charMode: .off)], rows: [:])
         )
+        lib.version = 2
+        return lib
+    }
+
+    /// 순서표대로 줄을 정렬. 순서표에 없는 줄(직접 만든 것)은 바로 앞 줄 뒤에 그대로 둔다
+    static func reorder(_ rows: [Row]) -> [Row] {
+        var key: [Double] = []
+        var last = -1.0
+        for (i, r) in rows.enumerated() {
+            if let k = file.order.firstIndex(of: r.id) {
+                last = Double(k)
+            } else {
+                last += 0.0001 * Double(i + 1)
+            }
+            key.append(last)
+        }
+        return rows.indices.sorted { key[$0] != key[$1] ? key[$0] < key[$1] : $0 < $1 }.map { rows[$0] }
+    }
+
+    /// 예전 저장본을 새 구성으로: 빠진 기본 그룹 추가, 분류 경로 갱신, 순서 정리
+    static func migrate(_ lib: inout Library) {
+        guard lib.version < 2 else { return }
+        let have = Set(lib.rows.map(\.id))
+        for r in file.rows where !have.contains(r.id) { lib.rows.append(r) }
+        let paths = defaultPaths
+        for i in lib.rows.indices {
+            if let p = paths[lib.rows[i].id] { lib.rows[i].paths = p }
+        }
+        if let i = lib.rows.firstIndex(where: { $0.id == "detail" }), lib.rows[i].title == "세부 묘사" { lib.rows[i].title = "신체" }
+        lib.rows = reorder(lib.rows)
+        lib.version = 2
     }
 }

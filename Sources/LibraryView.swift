@@ -7,7 +7,6 @@ struct LibraryView: View {
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
     @State private var presetName = ""
-    @State private var photo: PhotosPickerItem?
     @State private var importing = false
     @State private var importMode: ImportMode = .png
     @State private var exportURL: URL?
@@ -48,29 +47,23 @@ struct LibraryView: View {
                 } header: {
                     Text("프리셋")
                 } footer: {
-                    Text("기본 프롬프트·캐릭터 칸·줄 선택을 통째로 저장해요. 왼쪽으로 밀면 삭제, 오른쪽으로 밀면 덮어쓰기")
+                    Text("메인·네거티브·캐릭터 칸·태그 그룹 선택을 통째로 저장해요. 왼쪽으로 밀면 삭제, 오른쪽으로 밀면 덮어쓰기")
                 }
 
                 Section("목록") {
                     NavigationLink { CharactersView() } label: { LabeledContent("캐릭터", value: "\(store.lib.chars.count)") }
                     NavigationLink { WildcardsView() } label: { LabeledContent("와일드카드", value: "\(store.lib.wild.count)") }
-                    NavigationLink { RowsManageView() } label: { LabeledContent("줄(질문) 관리", value: "\(store.lib.rows.count)") }
+                    NavigationLink { RowsManageView() } label: { LabeledContent("태그 그룹 관리", value: "\(store.lib.rows.count)") }
                 }
 
                 Section {
-                    PhotosPicker(selection: $photo, matching: .images) {
-                        Label("사진에서 프롬프트 가져오기", systemImage: "photo")
-                    }
-                    Button { importMode = .png; importing = true } label: {
-                        Label("파일(PNG)에서 프롬프트 가져오기", systemImage: "doc")
-                    }
                     Button { importMode = .script; importing = true } label: {
                         Label("유저스크립트 백업 가져오기", systemImage: "curlybraces")
                     }
                 } header: {
                     Text("가져오기")
                 } footer: {
-                    Text("NAI PNG 원본의 프롬프트를 캐릭터·줄·아티스트·스타일로 나눠 지금 장면에 바로 채워요 (프리셋은 만들지 않아요). 유저스크립트 백업은 캐릭터·카테고리(줄)·와일드카드·프리셋을 합쳐요")
+                    Text("이미지에서 프롬프트 가져오기는 프롬프트 탭 왼쪽 위 버튼으로 옮겼어요. 유저스크립트 백업은 캐릭터·카테고리·와일드카드·프리셋을 합쳐요")
                 }
 
                 Section("백업") {
@@ -85,21 +78,13 @@ struct LibraryView: View {
             .navigationTitle("보관함")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { exportURL = store.exportFile() }
-            .onChange(of: photo) {
-                guard let item = photo else { return }
-                Task {
-                    let got = try? await item.loadTransferable(type: Data.self)
-                    if let d = got ?? nil { importPNG(d) } else { gen.message = "사진을 읽지 못했어요" }
-                    photo = nil
-                }
-            }
             .fileImporter(isPresented: $importing, allowedContentTypes: importMode.types) { result in
                 guard case .success(let url) = result else { return }
                 let ok = url.startAccessingSecurityScopedResource()
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
                 guard let d = try? Data(contentsOf: url) else { gen.message = "파일을 읽지 못했어요"; return }
                 switch importMode {
-                case .png: importPNG(d)
+                case .png: break
                 case .script: importScript(d)
                 case .library: importLibrary(d)
                 }
@@ -124,26 +109,12 @@ struct LibraryView: View {
         }
     }
 
-    private func importPNG(_ d: Data) {
-        guard let p = PNGMeta.prompt(from: d) else {
-            gen.message = "프롬프트 정보가 없는 이미지예요 (NAI 원본 PNG여야 해요)"
-            return
-        }
-        Task {
-            await tagDB.load()
-            var lib = store.lib
-            let rep = Classifier.apply(p, to: &lib, db: tagDB)
-            store.lib = lib
-            gen.message = "장면에 적용했어요 · " + rep.text + (tagDB.ready ? "" : " (태그 사전 없이 분류)")
-        }
-    }
-
     private func importScript(_ d: Data) {
         do {
             var lib = store.lib
             let (rows, chars, presets) = try ScriptBackup.merge(d, into: &lib)
             store.lib = lib
-            gen.message = "줄 \(rows)개 · 캐릭터 \(chars)명 · 프리셋 \(presets)개를 가져왔어요"
+            gen.message = "태그 그룹 \(rows)개 · 캐릭터 \(chars)명 · 프리셋 \(presets)개를 가져왔어요"
         } catch {
             gen.message = error.localizedDescription
         }
@@ -151,7 +122,9 @@ struct LibraryView: View {
 
     private func importLibrary(_ d: Data) {
         do {
-            store.lib = try JSONDecoder().decode(Library.self, from: d)
+            var lib = try JSONDecoder().decode(Library.self, from: d)
+            Seed.migrate(&lib)
+            store.lib = lib
             gen.message = "앱 데이터를 불러왔어요"
         } catch {
             gen.message = "앱 데이터 형식이 아니에요"
@@ -300,21 +273,21 @@ struct RowsManageView: View {
                     store.lib.rows.remove(atOffsets: idx)
                 }
             } footer: {
-                Text("순서 = 캐릭터 칸 안에서 태그가 놓이는 순서예요. 편집을 눌러 끌어서 바꿔요")
+                Text("순서 = 프롬프트 안에서 태그가 놓이는 순서예요. 편집을 눌러 끌어서 바꿔요")
             }
             Section {
                 Button {
-                    store.lib.rows.append(Row(title: "새 줄", section: "내 줄", target: .lead, multi: true))
-                } label: { Label("새 줄 추가", systemImage: "plus") }
+                    store.lib.rows.append(Row(title: "새 태그 그룹", section: "내 그룹", target: .lead, multi: true))
+                } label: { Label("새 태그 그룹 추가", systemImage: "plus") }
                 Button {
                     let have = Set(store.lib.rows.map(\.id))
                     let missing = Seed.rows().filter { !have.contains($0.id) }
-                    store.lib.rows.append(contentsOf: missing)
-                    gen.message = missing.isEmpty ? "빠진 기본 줄이 없어요" : "기본 줄 \(missing.count)개를 다시 넣었어요"
-                } label: { Label("지운 기본 줄 다시 넣기", systemImage: "arrow.uturn.backward") }
+                    store.lib.rows = Seed.reorder(store.lib.rows + missing)
+                    gen.message = missing.isEmpty ? "빠진 기본 그룹이 없어요" : "기본 그룹 \(missing.count)개를 다시 넣었어요"
+                } label: { Label("지운 기본 그룹 다시 넣기", systemImage: "arrow.uturn.backward") }
             }
         }
-        .navigationTitle("줄 관리")
+        .navigationTitle("태그 그룹 관리")
         .toolbar { EditButton() }
     }
 }

@@ -116,14 +116,34 @@ struct Wildcard: Codable, Identifiable, Hashable {
     var text: String
 }
 
-/// 지금 장면의 구성. 프리셋은 이걸 통째로 저장한다
+/// 지금 프롬프트 구성. 프리셋은 이걸 통째로 저장한다
 struct Recipe: Codable, Hashable {
-    var head: String
-    var artist: String
-    var style: String
+    /// 메인 프롬프트 텍스트 (태그 그룹에서 고른 건 이 뒤에 붙는다)
+    var main: String
     var neg: String
     var slots: [Slot]
     var rows: [String: RowState]
+}
+
+extension Recipe {
+    private enum Legacy: String, CodingKey { case head, artist, style }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let m = try? c.decode(String.self, forKey: .main) {
+            main = m
+        } else {
+            // 예전 형식: 인원·퀄리티 / 아티스트 / 스타일을 하나로 합친다
+            let l = try decoder.container(keyedBy: Legacy.self)
+            main = [l.v(.head, ""), l.v(.artist, ""), l.v(.style, "")]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+        }
+        neg = c.v(.neg, "")
+        slots = c.v(.slots, [])
+        rows = c.v(.rows, [:])
+    }
 }
 
 struct Preset: Codable, Identifiable, Hashable {
@@ -163,6 +183,8 @@ struct GenSettings: Codable, Hashable {
     var guardFree = true
     var keep = 100
     var autoDelete = true
+    /// 고정 시드 (nil이면 매번 무작위)
+    var fixedSeed: Int?
 
     init() {}
 
@@ -190,6 +212,7 @@ struct GenSettings: Codable, Hashable {
         guardFree = c.v(.guardFree, d.guardFree)
         keep = c.v(.keep, d.keep)
         autoDelete = c.v(.autoDelete, d.autoDelete)
+        fixedSeed = c.v(.fixedSeed, nil as Int?)
     }
 
     var dimensions: (Int, Int) {

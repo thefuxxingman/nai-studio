@@ -17,6 +17,26 @@ struct OpusUsage: Hashable {
         return max(0, nextSeconds - Int(now.timeIntervalSince(fetched)))
     }
 
+    /// 100%까지 남은 초 (어림값: 남은 % × 1%당 시간). 이미 가득이면 0
+    func fullSeconds(at now: Date = Date()) -> Int {
+        guard percent < 100, nextSeconds > 0 else { return 0 }
+        return max(0, (100 - percent) * nextSeconds - Int(now.timeIntervalSince(fetched)))
+    }
+
+    static func eta(_ seconds: Int, from now: Date = Date()) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "ko_KR")
+        df.dateFormat = "M/d(E) HH:mm"
+        return df.string(from: now.addingTimeInterval(TimeInterval(seconds)))
+    }
+
+    static func long(_ s: Int) -> String {
+        if s <= 0 { return "가득" }
+        let d = s / 86400, h = (s % 86400) / 3600, m = (s % 3600) / 60
+        if d > 0 { return "\(d)일 \(h)시간" }
+        return h > 0 ? "\(h)시간 \(m)분" : "\(m)분"
+    }
+
     static func clock(_ s: Int) -> String {
         if s <= 0 { return "가득" }
         let h = s / 3600, m = (s % 3600) / 60

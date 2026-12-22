@@ -55,10 +55,7 @@ final class Store {
         } else {
             lib = Seed.library()
         }
-        // 예전 저장본: 분류 경로가 없는 기본 줄에 채워 넣는다
-        for i in lib.rows.indices where lib.rows[i].paths.isEmpty {
-            if let p = Seed.defaultPaths[lib.rows[i].id] { lib.rows[i].paths = p }
-        }
+        Seed.migrate(&lib)
     }
 
     private func scheduleSave() {

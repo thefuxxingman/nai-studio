@@ -6,7 +6,7 @@ struct ItemGroup: Identifiable {
     var id: String { name }
 }
 
-/// 줄 하나를 열었을 때: 칩 고르기 + 단부루에서 바로 추가
+/// 태그 그룹 하나를 열었을 때: 칩 고르기 + 태그 사전에서 추가
 struct RowSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -22,7 +22,7 @@ struct RowSheet: View {
             if let row = store.lib.rows.first(where: { $0.id == rowID }) {
                 content(row)
             } else {
-                Text("삭제된 줄이에요")
+                Text("삭제된 태그 그룹이에요")
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } } }
             }
         }
@@ -40,7 +40,7 @@ struct RowSheet: View {
 
     static func modeHint(_ m: PickMode, multi: Bool) -> String {
         switch m {
-        case .off: return "이 줄은 쓰지 않아요"
+        case .off: return "이 태그 그룹은 쓰지 않아요"
         case .use: return multi ? "고른 칩을 모두 넣어요" : "고른 칩 하나를 넣어요"
         case .random: return "고른 칩 중 하나를 매번 무작위로 넣어요"
         case .cycle: return "고른 칩을 한 묶음마다 차례대로 바꿔 넣어요"
@@ -86,11 +86,11 @@ struct RowSheet: View {
                 }
             }
             if matched.isEmpty && !q.isEmpty {
-                Section { Text("이 줄에 '\(query)' 칩이 없어요. 아래에서 단부루 검색을 눌러 보세요").font(.caption).foregroundStyle(.secondary) }
+                Section { Text("이 그룹 칩에는 '\(query)'가 없어요. 아래 사전 결과를 보세요").font(.caption).foregroundStyle(.secondary) }
             }
             if hidden > 0 {
                 Section {
-                    Text("조건이 안 맞아 숨긴 칩 \(hidden)개 — 조건이 되는 칩을 다른 줄에서 먼저 골라야 보여요")
+                    Text("조건이 안 맞아 숨긴 칩 \(hidden)개 — 조건이 되는 칩을 다른 그룹에서 먼저 골라야 보여요")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -98,9 +98,12 @@ struct RowSheet: View {
             Section {
                 TagDBStatusRow()
                 if db.ready && !q.isEmpty {
-                    let found = db.search(query, limit: 60)
+                    let scope: Set<Int>? = row.paths.isEmpty ? nil : db.pathIndexes(row.paths)
+                    let found = db.search(query, paths: scope, limit: 80)
+                    Text(scope == nil ? "전체 사전에서 '\(query)'" : "이 그룹 분류에서 '\(query)'")
+                        .font(.caption).foregroundStyle(.secondary)
                     if found.isEmpty {
-                        Text("사전에도 없어요").font(.caption).foregroundStyle(.secondary)
+                        Text(scope == nil ? "사전에도 없어요" : "이 그룹 분류에는 없어요. 프롬프트 탭의 🔍에서 전체를 찾아보세요").font(.caption).foregroundStyle(.secondary)
                     } else {
                         FlowLayout(spacing: 6) {
                             ForEach(found) { t in dictChip(t, row, st) }
@@ -108,7 +111,7 @@ struct RowSheet: View {
                         .padding(.vertical, 4)
                     }
                 }
-                if db.ready {
+                if db.ready && q.isEmpty {
                     ForEach(row.paths, id: \.self) { p in
                         DisclosureGroup(isExpanded: Binding(get: { open.contains(p) }, set: { v in if v { open.insert(p) } else { open.remove(p) } })) {
                             if open.contains(p) {
@@ -121,18 +124,18 @@ struct RowSheet: View {
                             Label(p, systemImage: "books.vertical")
                         }
                     }
-                    if row.paths.isEmpty && q.isEmpty {
-                        Text("위 검색창에 영어나 한국어로 찾거나, 메뉴 › 줄 설정에서 분류 경로를 지정하면 여기서 둘러볼 수 있어요")
+                    if row.paths.isEmpty {
+                        Text("위 검색창에 영어나 한국어로 찾거나, 메뉴 › 태그 그룹 설정에서 분류 경로를 지정하면 여기서 둘러볼 수 있어요")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             } header: {
                 Text("태그 사전에서 추가")
             } footer: {
-                Text("탭하면 이 줄의 칩이 되고 바로 골라져요. 숫자는 단부루 게시물 수 (클수록 모델이 잘 알아요)")
+                Text("탭하면 이 그룹의 칩이 되고 바로 골라져요. 숫자는 단부루 게시물 수 (클수록 모델이 잘 알아요)")
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "칩 찾기 · 태그 검색 (영어/한국어)")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "이 그룹에서 찾기 (영어/한국어)")
         .task { await db.load() }
         .navigationTitle(row.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -140,7 +143,7 @@ struct RowSheet: View {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button { editing = TagItem(label: "", group: "") } label: { Label("직접 칩 추가", systemImage: "plus") }
-                    Button { showSettings = true } label: { Label("줄 설정", systemImage: "slider.horizontal.3") }
+                    Button { showSettings = true } label: { Label("태그 그룹 설정", systemImage: "slider.horizontal.3") }
                     Button(role: .destructive) { clear() } label: { Label("선택 모두 해제", systemImage: "xmark.circle") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -302,9 +305,9 @@ struct RowSettingsForm: View {
     var body: some View {
         Form {
             if store.rowIndex(rowID) != nil {
-                Section("줄") {
+                Section("태그 그룹") {
                     TextField("제목", text: b(\.title, ""))
-                    TextField("구역 (장면 화면의 묶음)", text: b(\.section, ""))
+                    TextField("구역 (프롬프트 탭의 소제목)", text: b(\.section, ""))
                     Picker("넣을 칸", selection: b(\.target, Target.lead)) {
                         ForEach(Target.allCases) { Text($0.label).tag($0) }
                     }
@@ -312,12 +315,12 @@ struct RowSettingsForm: View {
                     TextField("설명 (선택)", text: b(\.hint, ""), axis: .vertical)
                 }
                 Section {
-                    Picker("먼저 켜져 있어야 할 줄", selection: b(\.requires, nil as String?)) {
+                    Picker("먼저 켜져 있어야 할 그룹", selection: b(\.requires, nil as String?)) {
                         Text("없음").tag(String?.none)
                         ForEach(store.lib.rows.filter { $0.id != rowID }) { r in Text(r.title).tag(Optional(r.id)) }
                     }
                 } footer: {
-                    Text("고르면 그 줄이 켜져 있을 때만 이 줄이 쓰여요")
+                    Text("고르면 그 그룹이 켜져 있을 때만 이 그룹이 쓰여요")
                 }
                 Section {
                     NavigationLink {
@@ -326,20 +329,20 @@ struct RowSettingsForm: View {
                         LabeledContent("분류 경로", value: "\(store.lib.rows.first { $0.id == rowID }?.paths.count ?? 0)개")
                     }
                 } footer: {
-                    Text("줄을 열었을 때 둘러볼 태그 사전 분류예요. 이미지에서 프롬프트를 가져올 때 이 분류의 태그가 이 줄로 들어가요")
+                    Text("이 그룹을 열었을 때 둘러볼 태그 사전 분류예요. 검색한 태그나 가져온 프롬프트에서 이 분류의 태그는 이 그룹으로 들어가요")
                 }
                 Section {
-                    Button("이 줄 삭제", role: .destructive) {
+                    Button("이 태그 그룹 삭제", role: .destructive) {
                         store.lib.rows.removeAll { $0.id == rowID }
                         store.lib.recipe.rows[rowID] = nil
                         dismiss()
                     }
                 }
             } else {
-                Text("삭제된 줄이에요")
+                Text("삭제된 태그 그룹이에요")
             }
         }
-        .navigationTitle("줄 설정")
+        .navigationTitle("태그 그룹 설정")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

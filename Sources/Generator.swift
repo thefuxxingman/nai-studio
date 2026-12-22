@@ -19,6 +19,7 @@ final class Generator {
     var accountError: String?
     var message: String?
     var lastID: String?
+    var startedAt: Date?
     @ObservationIgnored private var batchDone = false
     @ObservationIgnored private var fp = 0
 
@@ -120,10 +121,11 @@ final class Generator {
         if settings.guardFree, let why = NAIClient.guardCheck(settings) { throw AppError("⛔ 무료 조건 초과: \(why)") }
         if settings.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
         let c = composition()
-        let seed = UInt32.random(in: 1..<UInt32.max)
+        let seed: UInt32 = settings.fixedSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1..<UInt32.max)
         let body = NAIClient.body(c, settings, seed: seed)
         busy = true
-        defer { busy = false }
+        startedAt = Date()
+        defer { busy = false; startedAt = nil }
         let bg = UIApplication.shared.beginBackgroundTask(withName: "nai-generate", expirationHandler: nil)
         defer { UIApplication.shared.endBackgroundTask(bg) }
         let png = try await NAIClient.generate(body: body, token: token)

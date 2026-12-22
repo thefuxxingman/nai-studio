@@ -97,7 +97,7 @@ enum PromptBuilder {
 
     static func roll(_ lib: Library) -> Composition {
         let rc = lib.recipe
-        var main: [String] = [rc.head, rc.artist, rc.style]
+        var main: [String] = [rc.main]
         var end: [String] = []
         var neg: [String] = [rc.neg]
         var chars: [[String]] = rc.slots.map { [$0.gender] }

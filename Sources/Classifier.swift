@@ -9,14 +9,24 @@ enum Classifier {
         var raw: String       // 원래 표기 그대로
     }
 
+    /// 가져올 항목 (안 고른 항목은 지금 것을 그대로 둔다)
+    struct Options {
+        var main = true
+        var neg = true
+        var chars = true
+        var settings = true
+        var seed = false
+        var classify = true
+    }
+
     struct Report {
         var classified = 0
         var leftover = 0
         var newChars = 0
         var newChips = 0
         var text: String {
-            var s = "\(classified)개 분류"
-            if leftover > 0 { s += " · \(leftover)개는 스타일/추가 태그로" }
+            var s = "\(classified)개를 태그 그룹으로"
+            if leftover > 0 { s += " · \(leftover)개는 텍스트로" }
             if newChars > 0 { s += " · 캐릭터 \(newChars)명 추가" }
             if newChips > 0 { s += " · 칩 \(newChips)개 추가" }
             return s
@@ -78,23 +88,25 @@ enum Classifier {
         item.tags.split(separator: ",").map { normTag(String($0)) }.filter { !$0.isEmpty }
     }
 
-    /// lib.recipe를 가져온 프롬프트로 바꾸고, 필요한 칩·캐릭터를 lib에 추가한다
-    static func apply(_ p: ImportedPrompt, to lib: inout Library, db: TagDB) -> Report {
+    /// 고른 항목만 lib에 반영한다. 분류를 켜면 태그를 태그 그룹으로 옮기고 나머지는 원래 순서대로 텍스트에 남긴다
+    static func apply(_ p: ImportedPrompt, _ o: Options, to lib: inout Library, db: TagDB) -> Report {
         var rep = Report()
         var recipe = lib.recipe
-        recipe.rows = [:]
-        recipe.neg = p.neg
-        var head: [String] = []
-        var artist: [String] = []
-        var style: [String] = []
-
-        // 캐릭터 칸
-        var slots: [Slot] = []
-        for (i, c) in p.chars.enumerated() {
-            slots.append(Slot(gender: "", role: i == 0 ? .lead : i == 1 ? .partner : .none, charMode: .off, uc: c.uc, pos: c.pos))
+        for row in lib.rows {
+            let isMain = row.target == .main || row.target == .mainEnd
+            let isChar = row.target == .lead || row.target == .partner
+            if (o.main && isMain && o.classify) || (o.chars && isChar && o.classify) { recipe.rows[row.id] = nil }
         }
-        let mainTakesAll = p.chars.isEmpty
-        if slots.isEmpty { slots.append(Slot(gender: "", role: .lead, charMode: .off)) }
+        if o.neg { recipe.neg = p.neg }
+
+        var slots = recipe.slots
+        if o.chars {
+            slots = p.chars.enumerated().map { (i, c) -> Slot in
+                Slot(gender: "", role: i == 0 ? .lead : i == 1 ? .partner : .none, charMode: .off, uc: c.uc, pos: c.pos)
+            }
+            if slots.isEmpty { slots = [Slot(gender: "", role: .lead, charMode: .off)] }
+        }
+        let mainTakesAll = p.chars.isEmpty && o.chars
 
         // 칩 색인
         var single: [String: [(Int, String)]] = [:]     // 태그 → (줄 인덱스, 칩 id)
@@ -149,7 +161,8 @@ enum Classifier {
             guard let t = db.lookup(key) else { return nil }
             let path = db.pathName(t)
             guard !path.isEmpty else { return nil }
-            return lib.rows.firstIndex { $0.paths.contains(path) && allowed($0.target, src, mainTakesAll: mainTakesAll) }
+            // 화풍·효과는 메인 텍스트에 그대로 두는 편이 자연스러워서 자동으로 옮기지 않는다
+            return lib.rows.firstIndex { $0.id != "artstyle" && $0.paths.contains(path) && allowed($0.target, src, mainTakesAll: mainTakesAll) }
         }
 
         func character(_ key: String) -> String? {
@@ -203,20 +216,10 @@ enum Classifier {
                     rep.classified += 1
                     continue
                 }
-                // 2) 인원·퀄리티
-                if case .main = src, isHead(k) {
-                    head.append(u.raw)
-                    rep.classified += 1
-                    continue
-                }
-                // 3) 아티스트
-                if k.hasPrefix("artist:") || u.text.lowercased().contains("artist:") || db.lookup(k)?.category == 1 {
-                    artist.append(u.raw)
-                    rep.classified += 1
-                    continue
-                }
-                // 4) 캐릭터 이름
-                if u.weight == nil, let cid = character(k) {
+                // 2) 캐릭터 이름 (캐릭터 프롬프트, 또는 캐릭터 칸이 없는 이미지의 메인)
+                var charSource = false
+                if case .slot = src { charSource = true } else if mainTakesAll { charSource = true }
+                if charSource, u.weight == nil, let cid = character(k) {
                     let si: Int? = { if case .slot(let s, _) = src { return s }; return slots.firstIndex { $0.role == .lead } }()
                     if let si, slots[si].charPicks.isEmpty {
                         slots[si].charPicks = [cid]
@@ -225,8 +228,10 @@ enum Classifier {
                         continue
                     }
                 }
-                // 5) 태그 사전 분류로 줄 찾기
-                if !u.text.contains(","), let ri = rowFor(k, src) {
+                // 3) 태그 사전 분류로 그룹 찾기
+                // "3d::"처럼 가중치 표기가 걸쳐 있는 태그는 텍스트에 그대로 둔다
+                let stray = u.weight == nil && u.raw.contains("::")
+                if !stray, !u.text.contains(","), let ri = rowFor(k, src) {
                     let name = db.lookup(k)?.name ?? k
                     var itemID = lib.rows[ri].items.first(where: { tagKeys($0) == [k] })?.id
                     if itemID == nil {
@@ -246,17 +251,43 @@ enum Classifier {
             return leftover
         }
 
-        for i in p.chars.indices {
-            let left = process(p.chars[i].prompt, .slot(i, slots[i].role))
-            slots[i].extra = left.joined(separator: ", ")
+        if o.chars {
+            for i in p.chars.indices {
+                if o.classify {
+                    slots[i].extra = process(p.chars[i].prompt, .slot(i, slots[i].role)).joined(separator: ", ")
+                } else {
+                    var us = units(p.chars[i].prompt)
+                    if let f = us.first, PNGMeta.isGender(normTag(f.text)) { slots[i].gender = normTag(f.text); us.removeFirst() }
+                    slots[i].extra = us.map(\.raw).joined(separator: ", ")
+                }
+            }
         }
-        style = process(p.main, .main)
-
-        recipe.head = head.joined(separator: ", ")
-        recipe.artist = artist.joined(separator: ", ")
-        recipe.style = style.joined(separator: ", ")
+        if o.main {
+            recipe.main = o.classify ? process(p.main, .main).joined(separator: ", ") : p.main
+        }
         recipe.slots = slots
         lib.recipe = recipe
+
+        let st = p.settings
+        if o.settings {
+            if let w = st.width, let h = st.height {
+                switch (w, h) {
+                case (832, 1216): lib.settings.size = "portrait"
+                case (1216, 832): lib.settings.size = "landscape"
+                case (1024, 1024): lib.settings.size = "square"
+                default:
+                    lib.settings.size = "custom"
+                    lib.settings.width = w
+                    lib.settings.height = h
+                }
+            }
+            if let v = st.steps { lib.settings.steps = v }
+            if let v = st.scale { lib.settings.scale = v }
+            if let v = st.rescale { lib.settings.rescale = v }
+            if let v = st.sampler, NAIClient.samplers.contains(v) { lib.settings.sampler = v }
+            if let v = st.noise, NAIClient.noises.contains(v) { lib.settings.noise = v }
+        }
+        if o.seed, let v = st.seed { lib.settings.fixedSeed = v }
         return rep
     }
 }

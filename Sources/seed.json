@@ -1,0 +1,954 @@
+{
+ "rows": [
+  {
+   "id": "place",
+   "title": "장소",
+   "section": "장면",
+   "target": "main",
+   "multi": false,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "place.indoors",
+     "label": "indoors",
+     "group": "",
+     "tags": "indoors",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.outdoors",
+     "label": "outdoors",
+     "group": "",
+     "tags": "outdoors",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.bedroom",
+     "label": "bedroom",
+     "group": "",
+     "tags": "bedroom",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.classroom",
+     "label": "classroom",
+     "group": "",
+     "tags": "classroom",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.city",
+     "label": "city",
+     "group": "",
+     "tags": "city",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.beach",
+     "label": "beach",
+     "group": "",
+     "tags": "beach",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.forest",
+     "label": "forest",
+     "group": "",
+     "tags": "forest",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "place.simple background",
+     "label": "simple background",
+     "group": "",
+     "tags": "simple background",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "배경/장소 > 실내",
+    "배경/장소 > 실외",
+    "배경/장소 > 도시",
+    "배경/장소 > 자연",
+    "배경/장소 > 판타지",
+    "배경/장소 > 배경 디테일"
+   ]
+  },
+  {
+   "id": "light",
+   "title": "조명·날씨",
+   "section": "장면",
+   "target": "main",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "light.backlighting",
+     "label": "backlighting",
+     "group": "",
+     "tags": "backlighting",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "light.sunlight",
+     "label": "sunlight",
+     "group": "",
+     "tags": "sunlight",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "light.night",
+     "label": "night",
+     "group": "",
+     "tags": "night",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "light.rain",
+     "label": "rain",
+     "group": "",
+     "tags": "rain",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "light.warm lighting",
+     "label": "warm lighting",
+     "group": "",
+     "tags": "warm lighting",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "light.dim lighting",
+     "label": "dim lighting",
+     "group": "",
+     "tags": "dim lighting",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "효과/연출 > 조명",
+    "효과/연출 > 날씨",
+    "색상/패턴 > 테마"
+   ]
+  },
+  {
+   "id": "artstyle",
+   "title": "화풍·효과",
+   "section": "장면",
+   "target": "main",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "메타 > 장르",
+    "메타 > 매체",
+    "메타 > 연도",
+    "메타 > 기념_일러스트",
+    "메타 > 화질/해상도",
+    "메타 > 정보_요청",
+    "효과/연출 > 텍스트/말풍선",
+    "효과/연출 > 그림체_패러디",
+    "효과/연출 > 사진_연출",
+    "효과/연출 > 검열_표현",
+    "효과/연출 > 특수능력",
+    "효과/연출 > 진행_단계",
+    "효과/연출 > 잔혹_연출",
+    "효과/연출 > 의료_연출",
+    "효과/연출 > 최면_연출",
+    "효과/연출 > 단면도",
+    "인물 > 인원수"
+   ]
+  },
+  {
+   "id": "angle",
+   "title": "각도",
+   "section": "구도",
+   "target": "mainEnd",
+   "multi": false,
+   "hint": "카메라가 어디서 보나 · 메인 맨 끝에 붙어요",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "angle.from above",
+     "label": "from above",
+     "group": "",
+     "tags": "from above",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "angle.from below",
+     "label": "from below",
+     "group": "",
+     "tags": "from below",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "angle.from side",
+     "label": "from side",
+     "group": "",
+     "tags": "from side",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "angle.from behind",
+     "label": "from behind",
+     "group": "",
+     "tags": "from behind",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "angle.straight-on",
+     "label": "straight-on",
+     "group": "",
+     "tags": "straight-on",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "angle.pov",
+     "label": "pov",
+     "group": "",
+     "tags": "pov",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "포즈/구도 > 시점/앵글"
+   ]
+  },
+  {
+   "id": "framing",
+   "title": "범위",
+   "section": "구도",
+   "target": "mainEnd",
+   "multi": false,
+   "hint": "몸이 화면에 얼마나 담기나",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "framing.close-up",
+     "label": "close-up",
+     "group": "",
+     "tags": "close-up",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "framing.portrait",
+     "label": "portrait",
+     "group": "",
+     "tags": "portrait",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "framing.upper body",
+     "label": "upper body",
+     "group": "",
+     "tags": "upper body",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "framing.cowboy shot",
+     "label": "cowboy shot",
+     "group": "",
+     "tags": "cowboy shot",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "framing.full body",
+     "label": "full body",
+     "group": "",
+     "tags": "full body",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "framing.wide shot",
+     "label": "wide shot",
+     "group": "",
+     "tags": "wide shot",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "포즈/구도 > 프레이밍"
+   ]
+  },
+  {
+   "id": "effect",
+   "title": "연출",
+   "section": "구도",
+   "target": "mainEnd",
+   "multi": true,
+   "hint": "화면을 기울이거나 왜곡하는 효과",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "effect.dutch angle",
+     "label": "dutch angle",
+     "group": "",
+     "tags": "dutch angle",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "effect.fisheye",
+     "label": "fisheye",
+     "group": "",
+     "tags": "fisheye",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "effect.foreshortening",
+     "label": "foreshortening",
+     "group": "",
+     "tags": "foreshortening",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "effect.depth of field",
+     "label": "depth of field",
+     "group": "",
+     "tags": "depth of field",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "메타 > 구도기법",
+    "효과/연출 > 배경효과"
+   ]
+  },
+  {
+   "id": "traits",
+   "title": "인물 특성",
+   "section": "인물",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "인물 > 종족/비인간",
+    "인물 > 인물 관계",
+    "인물 > 패션_스타일",
+    "인물 > 인물_특성",
+    "인물 > 연령_변화",
+    "인물 > 성별",
+    "작품/출처 > 기타 미디어",
+    "작품/출처 > 게임",
+    "작품/출처 > 애니메이션",
+    "작품/출처 > 보컬로이드",
+    "작품/출처 > 만화",
+    "작품/출처 > 소설/라노벨",
+    "캐릭터 > 보컬로이드/버추얼",
+    "캐릭터 > 게임",
+    "캐릭터 > 기타",
+    "캐릭터 > 애니/만화",
+    "캐릭터 > 기타 미디어",
+    "캐릭터 > 만화",
+    "캐릭터 > 소설/라노벨",
+    "캐릭터 > 애니메이션",
+    "캐릭터 > 오리지널"
+   ]
+  },
+  {
+   "id": "hair",
+   "title": "머리카락",
+   "section": "외모",
+   "target": "lead",
+   "multi": true,
+   "hint": "비워두면 캐릭터 기본값",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "머리카락 > 헤어스타일",
+    "머리카락 > 머리 색상",
+    "머리카락 > 머리 길이",
+    "머리카락 > 특수효과"
+   ]
+  },
+  {
+   "id": "face",
+   "title": "얼굴·눈",
+   "section": "외모",
+   "target": "lead",
+   "multi": true,
+   "hint": "비워두면 캐릭터 기본값",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "얼굴/눈 > 얼굴 특징",
+    "얼굴/눈 > 눈 형태",
+    "얼굴/눈 > 눈 색상"
+   ]
+  },
+  {
+   "id": "outfit",
+   "title": "옷차림",
+   "section": "옷",
+   "target": "lead",
+   "multi": true,
+   "hint": "비워두면 캐릭터 기본 의상",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "outfit.school uniform",
+     "label": "school uniform",
+     "group": "",
+     "tags": "school uniform",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "outfit.serafuku",
+     "label": "serafuku",
+     "group": "",
+     "tags": "serafuku",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "outfit.dress",
+     "label": "dress",
+     "group": "",
+     "tags": "dress",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "outfit.hoodie",
+     "label": "hoodie",
+     "group": "",
+     "tags": "hoodie",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "outfit.maid",
+     "label": "maid",
+     "group": "",
+     "tags": "maid",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "outfit.bikini",
+     "label": "bikini",
+     "group": "",
+     "tags": "bikini",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "의상 > 상의",
+    "의상 > 하의",
+    "의상 > 원피스/드레스",
+    "의상 > 교복",
+    "의상 > 속옷",
+    "의상 > 수영복",
+    "의상 > 코스튬",
+    "의상 > 전통의상",
+    "의상 > 군복/전투복",
+    "의상 > 의상 디테일",
+    "색상/패턴 > 패턴/무늬",
+    "색상/패턴 > 색상"
+   ]
+  },
+  {
+   "id": "legwear",
+   "title": "다리",
+   "section": "옷",
+   "target": "lead",
+   "multi": false,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "legwear.bare legs",
+     "label": "bare legs",
+     "group": "",
+     "tags": "bare legs",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "legwear.pantyhose",
+     "label": "pantyhose",
+     "group": "",
+     "tags": "pantyhose",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "legwear.black pantyhose",
+     "label": "black pantyhose",
+     "group": "",
+     "tags": "black pantyhose",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "legwear.thighhighs",
+     "label": "thighhighs",
+     "group": "",
+     "tags": "thighhighs",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "legwear.kneehighs",
+     "label": "kneehighs",
+     "group": "",
+     "tags": "kneehighs",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "legwear.socks",
+     "label": "socks",
+     "group": "",
+     "tags": "socks",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "legwear.barefoot",
+     "label": "barefoot",
+     "group": "",
+     "tags": "barefoot",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "액세서리 > 양말/스타킹",
+    "액세서리 > 신발"
+   ]
+  },
+  {
+   "id": "accessory",
+   "title": "액세서리",
+   "section": "옷",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "액세서리 > 장식 요소",
+    "액세서리 > 머리장식",
+    "액세서리 > 모자",
+    "액세서리 > 귀걸이/목걸이",
+    "액세서리 > 장갑",
+    "액세서리 > 안경/아이웨어",
+    "액세서리 > 가방",
+    "액세서리 > 가면"
+   ]
+  },
+  {
+   "id": "expression",
+   "title": "표정",
+   "section": "표정·자세",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "expression.smile",
+     "label": "smile",
+     "group": "",
+     "tags": "smile",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "expression.blush",
+     "label": "blush",
+     "group": "",
+     "tags": "blush",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "expression.open mouth",
+     "label": "open mouth",
+     "group": "",
+     "tags": "open mouth",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "expression.closed mouth",
+     "label": "closed mouth",
+     "group": "",
+     "tags": "closed mouth",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "expression.expressionless",
+     "label": "expressionless",
+     "group": "",
+     "tags": "expressionless",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "expression.crying",
+     "label": "crying",
+     "group": "",
+     "tags": "crying",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "표정/감정 > 표정",
+    "표정/감정 > 감정"
+   ]
+  },
+  {
+   "id": "gaze",
+   "title": "시선",
+   "section": "표정·자세",
+   "target": "lead",
+   "multi": false,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "gaze.looking at viewer",
+     "label": "looking at viewer",
+     "group": "",
+     "tags": "looking at viewer",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "gaze.looking back",
+     "label": "looking back",
+     "group": "",
+     "tags": "looking back",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "gaze.looking away",
+     "label": "looking away",
+     "group": "",
+     "tags": "looking away",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "gaze.looking down",
+     "label": "looking down",
+     "group": "",
+     "tags": "looking down",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "gaze.looking up",
+     "label": "looking up",
+     "group": "",
+     "tags": "looking up",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "gaze.closed eyes",
+     "label": "closed eyes",
+     "group": "",
+     "tags": "closed eyes",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": []
+  },
+  {
+   "id": "pose",
+   "title": "자세",
+   "section": "표정·자세",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "pose.standing",
+     "label": "standing",
+     "group": "몸",
+     "tags": "standing",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.sitting",
+     "label": "sitting",
+     "group": "몸",
+     "tags": "sitting",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.kneeling",
+     "label": "kneeling",
+     "group": "몸",
+     "tags": "kneeling",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.lying",
+     "label": "lying",
+     "group": "몸",
+     "tags": "lying",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.squatting",
+     "label": "squatting",
+     "group": "몸",
+     "tags": "squatting",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.arms up",
+     "label": "arms up",
+     "group": "손·팔",
+     "tags": "arms up",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.arms behind back",
+     "label": "arms behind back",
+     "group": "손·팔",
+     "tags": "arms behind back",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "pose.hand on own chest",
+     "label": "hand on own chest",
+     "group": "손·팔",
+     "tags": "hand on own chest",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "포즈/구도 > 포즈",
+    "표정/감정 > 제스처"
+   ]
+  },
+  {
+   "id": "action",
+   "title": "행동",
+   "section": "행동",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "행동 > 일상행동",
+    "행동 > 전투/액션"
+   ]
+  },
+  {
+   "id": "interaction",
+   "title": "상호작용",
+   "section": "행동",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "행동 > 상호작용"
+   ]
+  },
+  {
+   "id": "props",
+   "title": "소품",
+   "section": "소품",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [],
+   "paths": [
+    "사물 > 기타 사물",
+    "사물 > 무기",
+    "사물 > 음식/음료",
+    "사물 > 탈것",
+    "사물 > 전자기기",
+    "사물 > 가구",
+    "사물 > 악기",
+    "동물/생물 > 동물 부위",
+    "동물/생물 > 동물",
+    "동물/생물 > 식물",
+    "동물/생물 > 환상종",
+    "동물/생물 > 곤충"
+   ]
+  },
+  {
+   "id": "focus",
+   "title": "포커스",
+   "section": "구도",
+   "target": "lead",
+   "multi": true,
+   "hint": "무엇을 강조하나 · '~ focus' 태그는 여기로",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "focus.eye focus",
+     "label": "eye focus",
+     "group": "",
+     "tags": "eye focus",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "focus.hand focus",
+     "label": "hand focus",
+     "group": "",
+     "tags": "hand focus",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "focus.foot focus",
+     "label": "foot focus",
+     "group": "",
+     "tags": "foot focus",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "focus.solo focus",
+     "label": "solo focus",
+     "group": "",
+     "tags": "solo focus",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": []
+  },
+  {
+   "id": "detail",
+   "title": "신체",
+   "section": "외모",
+   "target": "lead",
+   "multi": true,
+   "hint": "",
+   "danbooru": "",
+   "items": [
+    {
+     "id": "detail.sweat",
+     "label": "sweat",
+     "group": "",
+     "tags": "sweat",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "detail.tears",
+     "label": "tears",
+     "group": "",
+     "tags": "tears",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "detail.steam",
+     "label": "steam",
+     "group": "",
+     "tags": "steam",
+     "extra": {},
+     "needs": []
+    },
+    {
+     "id": "detail.shiny skin",
+     "label": "shiny skin",
+     "group": "",
+     "tags": "shiny skin",
+     "extra": {},
+     "needs": []
+    }
+   ],
+   "paths": [
+    "신체 > 신체 부위",
+    "신체 > 피부",
+    "신체 > 체형",
+    "신체 > 신체 개조",
+    "효과/연출 > 특수_상태"
+   ]
+  }
+ ],
+ "order": [
+  "place",
+  "light",
+  "artstyle",
+  "angle",
+  "framing",
+  "effect",
+  "traits",
+  "hair",
+  "face",
+  "outfit",
+  "legwear",
+  "accessory",
+  "exposure",
+  "partial",
+  "expression",
+  "gaze",
+  "pose",
+  "action",
+  "interaction",
+  "act",
+  "position",
+  "sexmod",
+  "partnerstyle",
+  "props",
+  "focus",
+  "detail"
+ ]
+}

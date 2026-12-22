@@ -22,27 +22,16 @@ struct SettingsView: View {
                         Spacer()
                         if let a = gen.anlas { Text("Anlas \(a)").foregroundStyle(.secondary) }
                     }
-                    if let u = gen.usage {
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text("Opus V5 잔량")
-                                    Spacer()
-                                    Text("\(u.percent)%\(u.purchased > 0 ? " + 구매 \(u.purchased)%" : "")")
-                                        .foregroundStyle(u.negative ? Color.red : Theme.accent)
-                                }
-                                ProgressView(value: Double(min(max(u.percent, 0), 100)), total: 100)
-                                    .tint(u.negative ? .red : Theme.accent)
-                                Text(u.negative ? "바닥났어요 — 지금 V5로 생성하면 Anlas가 들어요" : "다음 1%까지 \(OpusUsage.clock(u.remaining(at: ctx.date)))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let e = gen.accountError { Text(e).font(.caption).foregroundStyle(.red) }
                 } header: {
                     Text("계정")
                 } footer: {
                     Text("NovelAI 웹 → 설정(톱니) → 계정 → 'Get Persistent API Token'에서 받아요. 이 기기 키체인에만 저장돼요")
+                }
+
+                Section {
+                    OpusView()
+                } header: {
+                    Text("Opus V5 할당량")
                 }
 
                 Section {
@@ -67,6 +56,16 @@ struct SettingsView: View {
                     }
                     Picker("노이즈", selection: $store.lib.settings.noise) {
                         ForEach(NAIClient.noises, id: \.self) { Text($0).tag($0) }
+                    }
+                    HStack {
+                        Text("시드")
+                        TextField("무작위", value: $store.lib.settings.fixedSeed, format: .number.grouping(.never))
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                        if s.fixedSeed != nil {
+                            Button { store.lib.settings.fixedSeed = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain)
+                        }
                     }
                     Toggle("무료 조건 넘으면 생성 안 함", isOn: $store.lib.settings.guardFree)
                 } header: {
@@ -109,7 +108,7 @@ struct SettingsView: View {
             }
             .navigationTitle("설정")
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog("캐릭터·줄·와일드카드·프리셋·설정을 처음 상태로 돌릴까요?", isPresented: $confirmReset, titleVisibility: .visible) {
+            .confirmationDialog("캐릭터·태그 그룹·와일드카드·프리셋·설정을 처음 상태로 돌릴까요?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("초기화", role: .destructive) {
                     store.lib = Seed.library()
                     gen.message = "초기화했어요"

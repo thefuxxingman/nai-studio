@@ -46,7 +46,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var gallery = gallery
         TabView {
-            Tab("장면", systemImage: "wand.and.stars") { SceneView() }
+            Tab("프롬프트", systemImage: "wand.and.stars") { PromptView() }
             Tab("갤러리", systemImage: "photo.on.rectangle") { GalleryView() }
             Tab("보관함", systemImage: "tray.full") { LibraryView() }
             Tab("설정", systemImage: "gearshape") { SettingsView() }

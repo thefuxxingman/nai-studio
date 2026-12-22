@@ -57,7 +57,14 @@ enum PNGMeta {
                                       uc: i < ncaps.count ? (ncaps[i]["char_caption"] as? String ?? "") : "",
                                       pos: pos))
         }
-        return ImportedPrompt(main: main, neg: neg, chars: chars)
+        let num: (String) -> Double? = { k in (j[k] as? NSNumber)?.doubleValue }
+        let st = ImportedSettings(
+            width: num("width").map { Int($0) }, height: num("height").map { Int($0) },
+            steps: num("steps").map { Int($0) }, scale: num("scale"), rescale: num("cfg_rescale"),
+            sampler: j["sampler"] as? String, noise: j["noise_schedule"] as? String,
+            seed: num("seed").map { Int($0) }
+        )
+        return ImportedPrompt(main: main, neg: neg, chars: chars, settings: st)
     }
 }
 
@@ -67,10 +74,34 @@ struct ImportedChar {
     var pos: String
 }
 
-struct ImportedPrompt {
+struct ImportedSettings {
+    var width: Int?
+    var height: Int?
+    var steps: Int?
+    var scale: Double?
+    var rescale: Double?
+    var sampler: String?
+    var noise: String?
+    var seed: Int?
+
+    var hasAny: Bool { width != nil || steps != nil || scale != nil || sampler != nil }
+
+    var summary: String {
+        var p: [String] = []
+        if let width, let height { p.append("\(width)×\(height)") }
+        if let steps { p.append("\(steps)스텝") }
+        if let scale { p.append("가이던스 \(PromptBuilder.fmt(scale))") }
+        if let sampler { p.append(sampler) }
+        return p.joined(separator: " · ")
+    }
+}
+
+struct ImportedPrompt: Identifiable {
+    let id = UUID()
     var main: String
     var neg: String
     var chars: [ImportedChar]
+    var settings: ImportedSettings
 }
 
 /// 유저스크립트(NAI 뽑기 도우미) 백업 JSON을 앱 데이터로 옮긴다
@@ -117,9 +148,8 @@ enum ScriptBackup {
 
     static func recipe(_ comp: [String: Any], base: Recipe) -> Recipe {
         var r = base
-        r.head = comp["head"] as? String ?? ""
-        r.artist = comp["artist"] as? String ?? ""
-        r.style = comp["style"] as? String ?? ""
+        r.main = [comp["head"] as? String ?? "", comp["artist"] as? String ?? "", comp["style"] as? String ?? ""]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ", ")
         r.neg = comp["neg"] as? String ?? ""
         r.slots = (comp["slots"] as? [[String: Any]] ?? []).enumerated().map { (i, s) -> Slot in
             let m = s["mode"] as? String
@@ -171,7 +201,7 @@ enum ScriptBackup {
             if lib.rows.contains(where: { $0.id == rid }) { continue }
             let t = target(c["target"] as? String ?? "1")
             let items = (c["items"] as? [[String: Any]] ?? []).map { item($0, defaultTarget: t) }
-            lib.rows.append(Row(id: rid, title: c["name"] as? String ?? "가져온 줄", section: "가져온 카테고리", target: t, multi: false, items: items))
+            lib.rows.append(Row(id: rid, title: c["name"] as? String ?? "가져온 그룹", section: "가져온 카테고리", target: t, multi: false, items: items))
             rows += 1
         }
         for w in o["wild"] as? [[String: Any]] ?? [] {
