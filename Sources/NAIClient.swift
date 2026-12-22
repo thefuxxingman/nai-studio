@@ -93,6 +93,49 @@ enum NAIClient {
         return ["input": c.main, "model": s.model, "action": "generate", "parameters": params]
     }
 
+    // MARK: 정밀 참조 · 인페인트
+
+    /// 정밀 참조를 요청에 붙인다 (V4.5와 같은 director_reference_* 형식. V5는 강도 0~5, 충실도 없음)
+    static func addReferences(_ body: inout [String: Any], _ refs: [(Reference, Data)], model: String) -> Int {
+        guard var p = body["parameters"] as? [String: Any] else { return 0 }
+        let v5 = isV5(model)
+        var images: [String] = [], descs: [[String: Any]] = [], strengths: [Double] = []
+        for (r, d) in refs {
+            guard let cap = v5 ? r.caption : r.captionV45 else { continue }
+            images.append(d.base64EncodedString())
+            descs.append(["caption": ["base_caption": cap, "char_captions": [] as [Any]] as [String: Any], "legacy_uc": false])
+            strengths.append(v5 ? min(max(r.strength, 0), 5) : min(max(r.strength, 0), 1))
+        }
+        guard !images.isEmpty else { return 0 }
+        p["director_reference_images"] = images
+        p["director_reference_descriptions"] = descs
+        p["director_reference_information_extracted"] = images.map { _ in 1 }
+        p["director_reference_strength_values"] = strengths
+        p["director_reference_secondary_strength_values"] = images.map { _ in 0 }
+        body["parameters"] = p
+        return images.count
+    }
+
+    /// 인페인트 모델 (V5 Curated는 아직 전용 모델이 없어 NAI 웹처럼 V4.5 Curated 인페인트로)
+    static func inpaintModel(_ model: String) -> String {
+        if model == "nai-diffusion-5-curated" { return "nai-diffusion-4-5-curated-inpainting" }
+        return model.hasSuffix("-inpainting") ? model : model + "-inpainting"
+    }
+
+    /// 생성 요청을 인페인트(infill) 요청으로 바꾼다. mask는 흰색 = 다시 그릴 곳
+    static func makeInfill(_ body: inout [String: Any], model: String, image: Data, mask: Data, strength: Double, noise: Double, seed: UInt32) {
+        guard var p = body["parameters"] as? [String: Any] else { return }
+        p["image"] = image.base64EncodedString()
+        p["mask"] = mask.base64EncodedString()
+        p["strength"] = strength
+        p["noise"] = noise
+        p["add_original_image"] = true
+        p["extra_noise_seed"] = Int(seed)
+        body["parameters"] = p
+        body["model"] = inpaintModel(model)
+        body["action"] = "infill"
+    }
+
     /// 무료 조건(28스텝 이하, 1024×1024 픽셀 이하, 1장)을 넘으면 이유를 돌려준다
     static func isV5(_ model: String) -> Bool { model.hasPrefix("nai-diffusion-5") }
 

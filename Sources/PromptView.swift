@@ -30,6 +30,11 @@ struct PromptView: View {
     @State private var photo: PhotosPickerItem?
     @State private var importing: ImportedPrompt?
     @State private var liveVisible = false
+    @State private var photoPurpose = PhotoPurpose.prompt
+    @State private var inpaintSrc: InpaintSource?
+    @State private var showRefGallery = false
+
+    enum PhotoPurpose { case prompt, inpaint, reference }
 
     var body: some View {
         @Bindable var store = store
@@ -48,7 +53,7 @@ struct PromptView: View {
                         }
                         .id("live")
                         if open.contains("live") {
-                            LiveCard()
+                            LiveCard { id in openInpaint(galleryID: id) }
                                 .listRowInsets(EdgeInsets())
                                 .onAppear { liveVisible = true }
                                 .onDisappear { liveVisible = false }
@@ -85,6 +90,8 @@ struct PromptView: View {
                             Label("캐릭터 추가", systemImage: "person.badge.plus")
                         }
                     }
+
+                    Section { refsSection() }
                 }
                 .listSectionSpacing(.compact)
                 .keyboardDone()
@@ -97,8 +104,13 @@ struct PromptView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
-                        Button { showPhotos = true } label: { Label("사진에서 가져오기", systemImage: "photo") }
-                        Button { showFiles = true } label: { Label("파일에서 가져오기", systemImage: "doc") }
+                        Section("프롬프트 가져오기") {
+                            Button { photoPurpose = .prompt; showPhotos = true } label: { Label("사진에서", systemImage: "photo") }
+                            Button { showFiles = true } label: { Label("파일에서", systemImage: "doc") }
+                        }
+                        Section {
+                            Button { photoPurpose = .inpaint; showPhotos = true } label: { Label("사진으로 인페인트", systemImage: "paintbrush.pointed") }
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
@@ -114,11 +126,27 @@ struct PromptView: View {
             .sheet(isPresented: $showSearch) { GlobalTagSearch() }
             .sheet(item: $importing) { p in ImportSheet(prompt: p) }
             .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
+            .fullScreenCover(item: $inpaintSrc) { src in InpaintView(source: src) }
+            .sheet(isPresented: $showRefGallery) {
+                GalleryPicker(title: "참조로 쓸 이미지") { id in
+                    Task { if let img = await gallery.full(id) { addReference(img) } }
+                }
+            }
             .onChange(of: photo) {
                 guard let item = photo else { return }
+                let purpose = photoPurpose
                 Task {
                     let got = try? await item.loadTransferable(type: Data.self)
-                    if let d = got ?? nil { load(d) } else { gen.message = "사진을 읽지 못했어요" }
+                    if let d = got ?? nil {
+                        switch purpose {
+                        case .prompt: load(d)
+                        case .inpaint: openInpaint(data: d)
+                        case .reference:
+                            if let img = UIImage(data: d) { addReference(img) } else { gen.message = "사진을 읽지 못했어요" }
+                        }
+                    } else {
+                        gen.message = "사진을 읽지 못했어요"
+                    }
                     photo = nil
                 }
             }
@@ -146,6 +174,70 @@ struct PromptView: View {
         Keyboard.hide()
         open.insert("live")
         withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("live", anchor: .top) }
+    }
+
+    // MARK: 인페인트 · 정밀 참조
+
+    private func openInpaint(galleryID id: String) {
+        Task {
+            guard let img = await gallery.full(id) else { return }
+            inpaintSrc = InpaintSource(image: img, comp: gallery.record(id)?.comp)
+        }
+    }
+
+    private func openInpaint(data d: Data) {
+        guard let img = UIImage(data: d) else {
+            gen.message = "사진을 읽지 못했어요"
+            return
+        }
+        inpaintSrc = InpaintSource(image: img, comp: PNGMeta.prompt(from: d).map { Composition(imported: $0) })
+    }
+
+    private func addReference(_ img: UIImage) {
+        let r = Reference()
+        if RefFiles.save(img, id: r.id) {
+            store.lib.refs.append(r)
+            open.insert("refs")
+            gen.message = "참조 이미지를 넣었어요 · 켜 두면 1장마다 \(RefFiles.costPerRef) Anlas"
+        } else {
+            gen.message = "참조 이미지를 저장하지 못했어요"
+        }
+    }
+
+    private var refSummary: String {
+        if store.lib.refs.isEmpty { return "없음" }
+        let n = gen.refCount
+        return n == 0 ? "꺼짐" : "\(n)개 · 1장마다 \(gen.refCost) Anlas"
+    }
+
+    @ViewBuilder
+    private func refsSection() -> some View {
+        header("refs") {
+            HStack(spacing: 8) {
+                Text("정밀 참조").font(.headline)
+                Text(refSummary).font(.caption).foregroundStyle(gen.refCount > 0 ? Theme.accent : Color.secondary)
+            }
+        }
+        if open.contains("refs") {
+            ForEach(store.lib.refs) { r in
+                RefRow(id: r.id)
+                    .swipeActions {
+                        Button("삭제", role: .destructive) {
+                            store.lib.refs.removeAll { $0.id == r.id }
+                            RefFiles.delete(r.id)
+                        }
+                    }
+            }
+            Menu {
+                Button { photoPurpose = .reference; showPhotos = true } label: { Label("사진에서", systemImage: "photo") }
+                Button { showRefGallery = true } label: { Label("갤러리에서", systemImage: "photo.on.rectangle") }
+            } label: {
+                Label("참조 이미지 추가", systemImage: "plus")
+            }
+            Text("캐릭터·화풍·의상을 이미지로 따라 그려요 (V5). 켜 둔 참조 1장마다 생성할 때마다 \(RefFiles.costPerRef) Anlas가 들어요 (Opus 무료 생성도). 참조를 켜면 연속 생성은 못 하고, 인페인트에는 안 쓰여요.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func load(_ d: Data) {
@@ -338,6 +430,52 @@ struct PromptView: View {
     }
 }
 
+/// 정밀 참조 한 줄: 썸네일 · 종류 · 강도 · 같은 옷 유지 · 켜기
+struct RefRow: View {
+    @Environment(Store.self) private var store
+    let id: String
+
+    private func b<T>(_ kp: WritableKeyPath<Reference, T>, _ fallback: T) -> Binding<T> {
+        Binding(
+            get: { store.lib.refs.first { $0.id == id }?[keyPath: kp] ?? fallback },
+            set: { v in if let i = store.lib.refs.firstIndex(where: { $0.id == id }) { store.lib.refs[i][keyPath: kp] = v } }
+        )
+    }
+
+    var body: some View {
+        let r = store.lib.refs.first { $0.id == id } ?? Reference()
+        let v45 = !NAIClient.isV5(store.lib.settings.model)
+        HStack(alignment: .top, spacing: 10) {
+            RefThumb(id: id)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .opacity(r.on ? 1 : 0.4)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Picker("종류", selection: b(\.kind, RefKind.character)) {
+                        ForEach(RefKind.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    Spacer()
+                    Toggle("켜기", isOn: b(\.on, true)).labelsHidden()
+                }
+                HStack(spacing: 6) {
+                    Text("강도 \(PromptBuilder.fmt(r.strength))").font(.caption.monospacedDigit()).frame(width: 58, alignment: .leading)
+                    Slider(value: b(\.strength, 1.0), in: 0...(v45 ? 1 : 5), step: 0.05)
+                }
+                if r.kind.hasOutfitToggle {
+                    Toggle("같은 옷 유지", isOn: b(\.sameOutfit, true)).font(.caption)
+                }
+                if v45 && r.kind == .outfit {
+                    Text("V4.5에서는 의상 참조가 안 돼요 (보내지 않아요)").font(.caption2).foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 struct RawBadge: View {
     var body: some View {
         Text("Raw")
@@ -467,16 +605,25 @@ struct GenBar: View {
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
-                Button("1장") { Task { await gen.single() } }
-                    .buttonStyle(.bordered)
-                    .disabled(gen.busy || gen.running)
+                Button { Task { await gen.single() } } label: {
+                    if gen.refCount > 0 {
+                        VStack(spacing: 0) {
+                            Text("1장")
+                            Text("\(gen.refCost) Anlas").font(.caption2)
+                        }
+                    } else {
+                        Text("1장")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(gen.busy || gen.running)
                 if gen.running {
                     Button("정지", role: .destructive) { gen.stop() }
                         .buttonStyle(.borderedProminent)
                 } else {
                     Button { gen.start() } label: { Label("연속", systemImage: "play.fill") }
                         .buttonStyle(.borderedProminent)
-                        .disabled(gen.busy)
+                        .disabled(gen.busy || gen.refCount > 0)
                 }
             }
         }

@@ -229,6 +229,9 @@ struct GenSettings: Codable, Hashable {
     var autoDelete = true
     /// 고정 시드 (nil이면 매번 무작위)
     var fixedSeed: Int?
+    /// 인페인트 강도·노이즈
+    var inpaintStrength = 0.8
+    var inpaintNoise = 0.0
 
     init() {}
 
@@ -257,6 +260,8 @@ struct GenSettings: Codable, Hashable {
         keep = c.v(.keep, d.keep)
         autoDelete = c.v(.autoDelete, d.autoDelete)
         fixedSeed = c.v(.fixedSeed, nil as Int?)
+        inpaintStrength = c.v(.inpaintStrength, d.inpaintStrength)
+        inpaintNoise = c.v(.inpaintNoise, d.inpaintNoise)
     }
 
     var dimensions: (Int, Int) {
@@ -275,6 +280,8 @@ struct Library: Codable {
     var rows: [Row] = []
     var wild: [Wildcard] = []
     var presets: [Preset] = []
+    /// 정밀 참조 이미지들
+    var refs: [Reference] = []
     var recipe: Recipe
     var settings = GenSettings()
     var cycle: [String: Int] = [:]
@@ -293,6 +300,7 @@ struct Library: Codable {
         rows = c.v(.rows, [])
         wild = c.v(.wild, [])
         presets = c.v(.presets, [])
+        refs = c.v(.refs, [])
         recipe = try c.decode(Recipe.self, forKey: .recipe)
         settings = c.v(.settings, GenSettings())
         cycle = c.v(.cycle, [:])

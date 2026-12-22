@@ -303,6 +303,7 @@ struct ImageViewer: View {
     @State private var showInfo = false
     @State private var chrome = true
     @State private var saving = false
+    @State private var inpaintSrc: InpaintSource?
 
     init(startID: String) {
         _current = State(initialValue: startID)
@@ -341,6 +342,14 @@ struct ImageViewer: View {
                         if let r = rec { gen.pin(r.comp); dismiss() }
                     } label: { Image(systemName: "arrow.triangle.2.circlepath") }
                     Spacer()
+                    Button {
+                        let id = current
+                        Task {
+                            if let img = await gallery.full(id) { inpaintSrc = InpaintSource(image: img, comp: gallery.record(id)?.comp) }
+                        }
+                    } label: { Image(systemName: "paintbrush.pointed") }
+                    .disabled(gen.busy)
+                    Spacer()
                     Button { showInfo = true } label: { Image(systemName: "info.circle") }
                     Spacer()
                     Button(role: .destructive) { deleteCurrent() } label: { Image(systemName: "trash") }
@@ -349,6 +358,7 @@ struct ImageViewer: View {
             .sheet(isPresented: $showInfo) {
                 if let r = rec { InfoSheet(rec: r) }
             }
+            .fullScreenCover(item: $inpaintSrc) { src in InpaintView(source: src) }
         }
     }
 

@@ -5,6 +5,7 @@ struct LiveCard: View {
     @Environment(Generator.self) private var gen
     @Environment(Gallery.self) private var gallery
     @Environment(Store.self) private var store
+    var onInpaint: ((String) -> Void)? = nil
     @State private var img: UIImage?
     @State private var saving = false
 
@@ -61,6 +62,13 @@ struct LiveCard: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(saving || gen.busy && id != gen.lastID)
+                    if let onInpaint {
+                        Button { onInpaint(id) } label: { Image(systemName: "paintbrush.pointed").font(.caption) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(gen.busy)
+                            .accessibilityLabel("인페인트")
+                    }
                 }
                 if let s = store.lib.settings.fixedSeed {
                     Button {

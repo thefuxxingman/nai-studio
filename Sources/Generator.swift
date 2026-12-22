@@ -115,14 +115,36 @@ final class Generator {
 
     // MARK: 생성
 
-    func generateOne() async throws {
+    // MARK: 정밀 참조
+
+    /// 켜 둔 참조 (이미지 파일이 있는 것만)
+    var activeRefs: [(Reference, Data)] {
+        store.lib.refs.filter(\.on).compactMap { r in RefFiles.load(r.id).map { (r, $0) } }
+    }
+
+    var refCount: Int { store.lib.refs.filter(\.on).count }
+
+    /// 이번 1장에 참조로 드는 Anlas
+    var refCost: Int { refCount * RefFiles.costPerRef }
+
+    // MARK: 생성
+
+    /// allowRefs: 정밀 참조를 보낼지 (연속 생성에서는 false — 참조는 1장 생성에서만)
+    func generateOne(allowRefs: Bool = false) async throws {
         let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw AppError("설정 탭에서 API 토큰을 넣어 주세요") }
         if settings.guardFree, let why = NAIClient.guardCheck(settings) { throw AppError("⛔ 무료 조건 초과: \(why)") }
         if settings.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
-        let c = composition()
+        if refCount > 0 && !allowRefs { throw AppError("정밀 참조가 켜져 있어요 — 참조는 1장 생성에서만 써요") }
+        var c = composition()
         let seed: UInt32 = settings.fixedSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1..<UInt32.max)
-        let body = NAIClient.body(c, settings, seed: seed)
+        var body = NAIClient.body(c, settings, seed: seed)
+        if allowRefs {
+            let refs = activeRefs
+            if refs.count < refCount { throw AppError("참조 이미지 파일을 못 찾았어요 — 정밀 참조에서 다시 넣어 주세요") }
+            let n = NAIClient.addReferences(&body, refs, model: settings.model)
+            if n > 0 { c.labels.append("정밀 참조 \(n)개") }
+        }
         busy = true
         startedAt = Date()
         defer { busy = false; startedAt = nil }
@@ -137,18 +159,66 @@ final class Generator {
 
     func single() async {
         guard !busy, !running else { return }
+        let before = anlas
         do {
-            try await generateOne()
+            try await generateOne(allowRefs: true)
             message = "생성 완료"
         } catch {
             message = error.localizedDescription
         }
         await refreshAccount()
+        if let b = before, let a = anlas, a < b, message == "생성 완료" { message = "생성 완료 · Anlas \(b - a) 사용" }
     }
 
     func start() {
         guard !running, !busy else { return }
+        if refCount > 0 {
+            message = "정밀 참조를 켜 두면 연속 생성은 못 해요 (1장씩만)"
+            return
+        }
         Task { await loop() }
+    }
+
+    // MARK: 인페인트
+
+    /// 흰색 마스크 부분만 다시 그린다. 결과는 갤러리에 새 이미지로 저장
+    @discardableResult
+    func inpaint(image: Data, mask: Data, width: Int, height: Int, comp: Composition) async throws -> ImageRecord {
+        let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw AppError("설정 탭에서 API 토큰을 넣어 주세요") }
+        guard !busy, !running else { throw AppError("다른 생성이 끝난 뒤에 해 주세요") }
+        var s = settings
+        s.size = "custom"
+        s.width = width
+        s.height = height
+        if s.guardFree, let why = NAIClient.guardCheck(s) { throw AppError("⛔ 무료 조건 초과: \(why)") }
+        if s.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
+        let seed = UInt32.random(in: 1..<UInt32.max)
+        var body = NAIClient.body(comp, s, seed: seed)
+        NAIClient.makeInfill(&body, model: s.model, image: image, mask: mask, strength: s.inpaintStrength, noise: s.inpaintNoise, seed: seed)
+        let before = anlas
+        busy = true
+        startedAt = Date()
+        let bg = UIApplication.shared.beginBackgroundTask(withName: "nai-inpaint", expirationHandler: nil)
+        defer { UIApplication.shared.endBackgroundTask(bg) }
+        let png: Data
+        do {
+            png = try await NAIClient.generate(body: body, token: token)
+        } catch {
+            busy = false
+            startedAt = nil
+            throw error
+        }
+        busy = false
+        startedAt = nil
+        var c = comp
+        if !c.labels.contains("인페인트") { c.labels.append("인페인트") }
+        let rec = try gallery.add(png: png, comp: c, seed: seed, model: NAIClient.inpaintModel(s.model))
+        lastID = rec.id
+        gallery.prune(keep: settings.keep)
+        await refreshAccount()
+        if let b = before, let a = anlas, a < b { message = "인페인트 완료 · Anlas \(b - a) 사용" } else { message = "인페인트 완료" }
+        return rec
     }
 
     func stop() {
@@ -190,14 +260,14 @@ final class Generator {
             await waitActive()
             batchDone = false
             do {
-                try await generateOne()
+                try await generateOne(allowRefs: false)
             } catch {
                 if error is URLError, !stopRequested {
                     // 네트워크가 잠깐 끊긴 경우 한 번만 다시 시도
                     await waitActive()
                     await nap(rnd(8, 15))
                     if stopRequested { break }
-                    do { try await generateOne() } catch { why = error.localizedDescription; break }
+                    do { try await generateOne(allowRefs: false) } catch { why = error.localizedDescription; break }
                 } else {
                     why = error.localizedDescription
                     break
