@@ -33,8 +33,11 @@ struct PromptView: View {
     @State private var photoPurpose = PhotoPurpose.prompt
     @State private var inpaintSrc: InpaintSource?
     @State private var showRefGallery = false
+    @State private var filePurpose = FilePurpose.prompt
+    @State private var shareBox: IDBox?
 
     enum PhotoPurpose { case prompt, inpaint, reference }
+    enum FilePurpose { case prompt, refZip }
 
     var body: some View {
         @Bindable var store = store
@@ -106,7 +109,7 @@ struct PromptView: View {
                     Menu {
                         Section("프롬프트 가져오기") {
                             Button { photoPurpose = .prompt; showPhotos = true } label: { Label("사진에서", systemImage: "photo") }
-                            Button { showFiles = true } label: { Label("파일에서", systemImage: "doc") }
+                            Button { filePurpose = .prompt; showFiles = true } label: { Label("파일에서", systemImage: "doc") }
                         }
                         Section {
                             Button { photoPurpose = .inpaint; showPhotos = true } label: { Label("사진으로 인페인트", systemImage: "paintbrush.pointed") }
@@ -129,9 +132,10 @@ struct PromptView: View {
             .fullScreenCover(item: $inpaintSrc) { src in InpaintView(source: src) }
             .sheet(isPresented: $showRefGallery) {
                 GalleryPicker(title: "참조로 쓸 이미지") { id in
-                    Task { if let img = await gallery.full(id) { addReference(img) } }
+                    if let d = try? Data(contentsOf: gallery.imageURL(id)) { addReference(data: d, name: nil) }
                 }
             }
+            .sheet(item: $shareBox) { b in ActivitySheet(items: [URL(fileURLWithPath: b.id)]) }
             .onChange(of: photo) {
                 guard let item = photo else { return }
                 let purpose = photoPurpose
@@ -141,8 +145,7 @@ struct PromptView: View {
                         switch purpose {
                         case .prompt: load(d)
                         case .inpaint: openInpaint(data: d)
-                        case .reference:
-                            if let img = UIImage(data: d) { addReference(img) } else { gen.message = "사진을 읽지 못했어요" }
+                        case .reference: addReference(data: d, name: nil)
                         }
                     } else {
                         gen.message = "사진을 읽지 못했어요"
@@ -150,11 +153,18 @@ struct PromptView: View {
                     photo = nil
                 }
             }
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.png, .image]) { result in
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: filePurpose == .refZip ? [.zip] : [.png, .image]) { result in
                 guard case .success(let url) = result else { return }
                 let ok = url.startAccessingSecurityScopedResource()
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                if let d = try? Data(contentsOf: url) { load(d) } else { gen.message = "파일을 읽지 못했어요" }
+                guard let d = try? Data(contentsOf: url) else {
+                    gen.message = "파일을 읽지 못했어요"
+                    return
+                }
+                switch filePurpose {
+                case .prompt: load(d)
+                case .refZip: importRefZip(d)
+                }
             }
             .onChange(of: store.lib.recipe) { _ = gen.composition() }
             .onChange(of: store.lib.rows) { _ = gen.composition() }
@@ -193,14 +203,35 @@ struct PromptView: View {
         inpaintSrc = InpaintSource(image: img, comp: PNGMeta.prompt(from: d).map { Composition(imported: $0) })
     }
 
-    private func addReference(_ img: UIImage) {
-        let r = Reference()
-        if RefFiles.save(img, id: r.id) {
-            store.lib.refs.append(r)
+    private func addReference(data: Data, name: String?) {
+        var r = Reference()
+        guard let file = RefFiles.save(data: data, id: r.id, name: name) else {
+            gen.message = "참조 이미지를 읽지 못했어요"
+            return
+        }
+        r.file = file
+        store.lib.refs.append(r)
+        open.insert("refs")
+        gen.message = "참조 이미지를 넣었어요 · 켜 두면 1장마다 \(RefFiles.costPerRef) Anlas"
+    }
+
+    private func importRefZip(_ d: Data) {
+        do {
+            let (refs, skipped) = try RefFiles.importZip(d)
+            store.lib.refs += refs
             open.insert("refs")
-            gen.message = "참조 이미지를 넣었어요 · 켜 두면 1장마다 \(RefFiles.costPerRef) Anlas"
-        } else {
-            gen.message = "참조 이미지를 저장하지 못했어요"
+            gen.message = "참조 \(refs.count)개를 가져왔어요" + (skipped > 0 ? " · \(skipped)개는 못 읽었어요" : "")
+        } catch {
+            gen.message = error.localizedDescription
+        }
+    }
+
+    private func exportRefZip() {
+        do {
+            let u = try RefFiles.exportZip(store.lib.refs)
+            shareBox = IDBox(id: u.path)
+        } catch {
+            gen.message = error.localizedDescription
         }
     }
 
@@ -231,8 +262,12 @@ struct PromptView: View {
             Menu {
                 Button { photoPurpose = .reference; showPhotos = true } label: { Label("사진에서", systemImage: "photo") }
                 Button { showRefGallery = true } label: { Label("갤러리에서", systemImage: "photo.on.rectangle") }
+                Button { filePurpose = .refZip; showFiles = true } label: { Label("NAI zip 가져오기 (reference_images.zip)", systemImage: "doc.zipper") }
             } label: {
                 Label("참조 이미지 추가", systemImage: "plus")
+            }
+            if !store.lib.refs.isEmpty {
+                Button { exportRefZip() } label: { Label("NAI zip으로 내보내기", systemImage: "square.and.arrow.up") }
             }
             Text("캐릭터·화풍·의상을 이미지로 따라 그려요 (V5). 켜 둔 참조 1장마다 생성할 때마다 \(RefFiles.costPerRef) Anlas가 들어요 (Opus 무료 생성도). 참조를 켜면 연속 생성은 못 하고, 인페인트에는 안 쓰여요.")
                 .font(.caption)

@@ -195,7 +195,7 @@ final class Generator {
         if s.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
         let seed = UInt32.random(in: 1..<UInt32.max)
         var body = NAIClient.body(comp, s, seed: seed)
-        NAIClient.makeInfill(&body, model: s.model, image: image, mask: mask, strength: s.inpaintStrength, noise: s.inpaintNoise, seed: seed)
+        NAIClient.makeInfill(&body, model: s.model, image: image, mask: mask, strength: s.inpaintStrength, seed: seed)
         let before = anlas
         busy = true
         startedAt = Date()

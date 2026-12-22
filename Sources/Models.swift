@@ -229,9 +229,8 @@ struct GenSettings: Codable, Hashable {
     var autoDelete = true
     /// 고정 시드 (nil이면 매번 무작위)
     var fixedSeed: Int?
-    /// 인페인트 강도·노이즈
-    var inpaintStrength = 0.8
-    var inpaintNoise = 0.0
+    /// 인페인트 강도 (NAI 기본 1 = 칠한 곳을 완전히 새로)
+    var inpaintStrength = 1.0
 
     init() {}
 
@@ -261,7 +260,8 @@ struct GenSettings: Codable, Hashable {
         autoDelete = c.v(.autoDelete, d.autoDelete)
         fixedSeed = c.v(.fixedSeed, nil as Int?)
         inpaintStrength = c.v(.inpaintStrength, d.inpaintStrength)
-        inpaintNoise = c.v(.inpaintNoise, d.inpaintNoise)
+        // build-9의 기본값 0.8은 NAI 기본(1)이 아니어서 1로 바꾼다
+        if abs(inpaintStrength - 0.8) < 0.0001 { inpaintStrength = 1.0 }
     }
 
     var dimensions: (Int, Int) {

@@ -91,7 +91,227 @@ enum Mask {
     }
 }
 
-/// 인페인트: 다시 그릴 곳을 손가락으로 칠하고 보낸다
+// MARK: 그리기 판 (UIKit): 한 손가락 = 칠하기, 두 손가락 = 확대·축소·이동
+
+final class ZoomScroll: UIScrollView {
+    weak var content: UIView?
+    var imageSize: CGSize = .zero
+    private var lastSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else { return }
+        if bounds.size != lastSize {
+            let fit = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+            let atFit = lastSize == .zero || abs(zoomScale - minimumZoomScale) < 0.0001
+            minimumZoomScale = fit
+            maximumZoomScale = max(fit * 10, 4)
+            if atFit || zoomScale < fit { zoomScale = fit }
+            lastSize = bounds.size
+        }
+        center()
+    }
+
+    /// 이미지가 화면보다 작을 때 가운데에 두기
+    func center() {
+        guard let content else { return }
+        let w = content.frame.width, h = content.frame.height
+        let x = max(0, (bounds.width - w) / 2), y = max(0, (bounds.height - h) / 2)
+        let ins = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+        if contentInset != ins { contentInset = ins }
+    }
+}
+
+struct MaskCanvas: UIViewRepresentable {
+    let image: UIImage
+    let size: CGSize
+    @Binding var strokes: [MaskStroke]
+    /// 붓 굵기 (화면 포인트). 확대하면 이미지 기준으로는 가늘어진다
+    var brush: CGFloat
+    var erasing: Bool
+    var maskVisible: Bool
+    var enabled: Bool
+    /// 바뀌면 화면에 맞춤으로 되돌린다
+    var fitToken: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> ZoomScroll {
+        let c = context.coordinator
+        let sv = ZoomScroll()
+        sv.delegate = c
+        sv.imageSize = size
+        sv.bouncesZoom = true
+        sv.showsHorizontalScrollIndicator = false
+        sv.showsVerticalScrollIndicator = false
+        sv.contentInsetAdjustmentBehavior = .never
+        sv.backgroundColor = .black
+        sv.delaysContentTouches = false
+        sv.panGestureRecognizer.minimumNumberOfTouches = 2
+
+        let content = UIView(frame: CGRect(origin: .zero, size: size))
+        let iv = UIImageView(frame: content.bounds)
+        iv.image = image
+        iv.contentMode = .scaleToFill
+        let ov = UIImageView(frame: content.bounds)
+        ov.contentMode = .scaleToFill
+        ov.alpha = 0.55
+        content.addSubview(iv)
+        content.addSubview(ov)
+        sv.addSubview(content)
+        sv.contentSize = size
+        sv.content = content
+
+        let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.pan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = c
+        content.addGestureRecognizer(pan)
+        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:)))
+        tap.delegate = c
+        content.addGestureRecognizer(tap)
+
+        c.scroll = sv
+        c.content = content
+        c.imageView = iv
+        c.overlay = ov
+        c.setup()
+        return sv
+    }
+
+    func updateUIView(_ sv: ZoomScroll, context: Context) {
+        let c = context.coordinator
+        c.parent = self
+        if c.imageView?.image !== image { c.imageView?.image = image }
+        c.overlay?.isHidden = !maskVisible
+        if c.rendered != strokes { c.redraw(strokes) }
+        if c.fitToken != fitToken {
+            c.fitToken = fitToken
+            sv.setZoomScale(sv.minimumZoomScale, animated: true)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+        var parent: MaskCanvas
+        weak var scroll: ZoomScroll?
+        weak var content: UIView?
+        weak var imageView: UIImageView?
+        weak var overlay: UIImageView?
+        var rendered: [MaskStroke] = []
+        var fitToken: Int
+        private var current: MaskStroke?
+        private var dropping = false
+        private var ctx: CGContext?
+
+        init(_ p: MaskCanvas) {
+            parent = p
+            fitToken = p.fitToken
+        }
+
+        func setup() {
+            let w = Int(parent.size.width), h = Int(parent.size.height)
+            ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            ctx?.translateBy(x: 0, y: CGFloat(h))
+            ctx?.scaleBy(x: 1, y: -1)
+            ctx?.setLineCap(.round)
+            ctx?.setLineJoin(.round)
+            redraw(parent.strokes)
+        }
+
+        func redraw(_ strokes: [MaskStroke]) {
+            guard let ctx else { return }
+            ctx.clear(CGRect(origin: .zero, size: parent.size))
+            for s in strokes { draw(s, from: 0) }
+            rendered = strokes
+            push()
+        }
+
+        private func draw(_ s: MaskStroke, from i: Int) {
+            guard let ctx, !s.points.isEmpty else { return }
+            ctx.setBlendMode(s.erase ? .clear : .normal)
+            let col = UIColor(Theme.accent).cgColor
+            ctx.setStrokeColor(col)
+            ctx.setFillColor(col)
+            ctx.setLineWidth(s.width)
+            let pts = Array(s.points[max(0, i - 1)...])
+            if pts.count == 1, let p = pts.first {
+                ctx.fillEllipse(in: CGRect(x: p.x - s.width / 2, y: p.y - s.width / 2, width: s.width, height: s.width))
+            } else {
+                ctx.beginPath()
+                ctx.addLines(between: pts)
+                ctx.strokePath()
+            }
+        }
+
+        private func push() {
+            overlay?.image = ctx?.makeImage().map { UIImage(cgImage: $0) }
+        }
+
+        /// 두 번째 손가락이 닿으면 칠하던 획은 버린다 (확대·이동으로 본다)
+        private func drop() {
+            if current != nil {
+                current = nil
+                redraw(rendered)
+            }
+            dropping = true
+        }
+
+        private var width: CGFloat { parent.brush / max(scroll?.zoomScale ?? 1, 0.01) }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            guard parent.enabled, let content, let scroll else { return }
+            let pinch = scroll.pinchGestureRecognizer?.state
+            if g.numberOfTouches > 1 || scroll.isZooming || pinch == .began || pinch == .changed {
+                drop()
+                return
+            }
+            let p = g.location(in: content)
+            switch g.state {
+            case .began:
+                dropping = false
+                let t = g.translation(in: content)
+                let s = MaskStroke(points: [CGPoint(x: p.x - t.x, y: p.y - t.y), p], width: width, erase: parent.erasing)
+                current = s
+                draw(s, from: 0)
+                push()
+            case .changed:
+                guard !dropping, var s = current else { return }
+                s.points.append(p)
+                current = s
+                draw(s, from: s.points.count - 1)
+                push()
+            case .ended:
+                if !dropping, let s = current {
+                    rendered.append(s)
+                    parent.strokes.append(s)
+                }
+                current = nil
+            default:
+                drop()
+            }
+        }
+
+        @objc func tap(_ g: UITapGestureRecognizer) {
+            guard parent.enabled, g.state == .ended, let content else { return }
+            let s = MaskStroke(points: [g.location(in: content)], width: width, erase: parent.erasing)
+            draw(s, from: 0)
+            push()
+            rendered.append(s)
+            parent.strokes.append(s)
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { (scrollView as? ZoomScroll)?.center() }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
+// MARK: 인페인트 화면
+
+/// 다시 그릴 곳을 손가락으로 칠하고 보낸다. 결과가 나오면 그 위에서 이어서 다듬는다 (마스크는 그대로)
 struct InpaintView: View {
     @Environment(Generator.self) private var gen
     @Environment(Store.self) private var store
@@ -103,15 +323,16 @@ struct InpaintView: View {
     @State private var w: Int
     @State private var h: Int
     @State private var strokes: [MaskStroke] = []
-    @State private var current: MaskStroke?
-    @State private var brush: CGFloat = 64
+    @State private var brush: CGFloat = 28
     @State private var erasing = false
-    @State private var useOriginal: Bool
-    @State private var result: UIImage?
-    @State private var showResult = true
+    @State private var maskVisible = true
+    /// NAI처럼 기본은 지금 프롬프트 탭의 프롬프트
+    @State private var useOriginal = false
+    @State private var history: [UIImage] = []
     @State private var working = false
     @State private var note: String?
     @State private var showSettings = false
+    @State private var fitToken = 0
 
     init(source: InpaintSource) {
         self.source = source
@@ -120,19 +341,29 @@ struct InpaintView: View {
         let (fw, fh) = Mask.fitSize(px)
         _w = State(initialValue: fw)
         _h = State(initialValue: fh)
-        _useOriginal = State(initialValue: source.comp != nil)
     }
 
-    private var viewingResult: Bool { result != nil && showResult }
-
     var body: some View {
-        @Bindable var store = store
         NavigationStack {
             VStack(spacing: 0) {
-                canvas
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
-                controls(settings: $store.lib.settings)
+                ZStack {
+                    MaskCanvas(image: base, size: CGSize(width: w, height: h), strokes: $strokes, brush: brush,
+                               erasing: erasing, maskVisible: maskVisible, enabled: !working, fitToken: fitToken)
+                    if working {
+                        VStack(spacing: 8) {
+                            ProgressView().controlSize(.large)
+                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                Text("인페인트 중… \(max(0, Int(ctx.date.timeIntervalSince(gen.startedAt ?? ctx.date))))초").font(.subheadline)
+                            }
+                        }
+                        .padding(16)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black)
+                controls
             }
             .navigationTitle("인페인트")
             .navigationBarTitleDisplayMode(.inline)
@@ -141,102 +372,31 @@ struct InpaintView: View {
                 ToolbarItem(placement: .principal) {
                     Text("\(w)×\(h)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { fitToken += 1 } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
+                        .accessibilityLabel("화면에 맞추기")
+                    Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
+                        .accessibilityLabel("인페인트 설정")
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                InpaintSettings(useOriginal: $useOriginal, hasOriginal: source.comp != nil)
+                    .presentationDetents([.height(340)])
             }
         }
         .interactiveDismissDisabled(working)
     }
 
-    // MARK: 그리기 판
-
-    private var canvas: some View {
-        GeometryReader { geo in
-            let W = CGFloat(w), H = CGFloat(h)
-            let sc = min(geo.size.width / W, geo.size.height / H)
-            let rect = CGRect(x: (geo.size.width - W * sc) / 2, y: (geo.size.height - H * sc) / 2, width: W * sc, height: H * sc)
-            ZStack(alignment: .topLeading) {
-                Image(uiImage: viewingResult ? (result ?? base) : base)
-                    .resizable()
-                    .frame(width: rect.width, height: rect.height)
-                    .offset(x: rect.minX, y: rect.minY)
-                if !viewingResult {
-                    Canvas { ctx, _ in
-                        ctx.drawLayer { layer in
-                            for s in strokes + (current.map { [$0] } ?? []) {
-                                let pts = s.points.map { CGPoint(x: rect.minX + $0.x * sc, y: rect.minY + $0.y * sc) }
-                                let lw = s.width * sc
-                                layer.blendMode = s.erase ? .clear : .normal
-                                if pts.count == 1, let p = pts.first {
-                                    layer.fill(Path(ellipseIn: CGRect(x: p.x - lw / 2, y: p.y - lw / 2, width: lw, height: lw)), with: .color(Theme.accent))
-                                } else if pts.count > 1 {
-                                    var path = Path()
-                                    path.addLines(pts)
-                                    layer.stroke(path, with: .color(Theme.accent), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
-                                }
-                            }
-                        }
-                    }
-                    .opacity(0.55)
-                    .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { v in
-                        guard !viewingResult, !working, sc > 0 else { return }
-                        let p = CGPoint(x: (v.location.x - rect.minX) / sc, y: (v.location.y - rect.minY) / sc)
-                        if current == nil {
-                            current = MaskStroke(points: [p], width: brush, erase: erasing)
-                        } else {
-                            current?.points.append(p)
-                        }
-                    }
-                    .onEnded { _ in
-                        if let c = current { strokes.append(c) }
-                        current = nil
-                    }
-            )
-            .overlay(alignment: .center) {
-                if working {
-                    VStack(spacing: 8) {
-                        ProgressView().controlSize(.large)
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            Text("인페인트 중… \(max(0, Int(ctx.date.timeIntervalSince(gen.startedAt ?? ctx.date))))초").font(.subheadline)
-                        }
-                    }
-                    .padding(16)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                }
-            }
-        }
-    }
-
-    // MARK: 아래 조작부
-
-    private func controls(settings: Binding<GenSettings>) -> some View {
+    private var controls: some View {
         VStack(spacing: 10) {
-            if result != nil {
-                HStack {
-                    Picker("보기", selection: $showResult) {
-                        Text("결과").tag(true)
-                        Text("원본·마스크").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    Button("이걸로 이어서") {
-                        if let r = result { base = r }
-                        result = nil
-                        strokes = []
-                        note = "결과 위에 새로 칠해서 이어서 다듬어요"
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
             HStack(spacing: 10) {
                 Picker("도구", selection: $erasing) {
-                    Label("칠하기", systemImage: "paintbrush.pointed").tag(false)
-                    Label("지우개", systemImage: "eraser").tag(true)
+                    Text("칠하기").tag(false)
+                    Text("지우개").tag(true)
                 }
                 .pickerStyle(.segmented)
+                Button { maskVisible.toggle() } label: { Image(systemName: maskVisible ? "eye" : "eye.slash") }
+                    .accessibilityLabel("마스크 보이기")
                 Button { _ = strokes.popLast() } label: { Image(systemName: "arrow.uturn.backward") }
                     .disabled(strokes.isEmpty || working)
                 Button(role: .destructive) { strokes = [] } label: { Image(systemName: "trash") }
@@ -244,42 +404,38 @@ struct InpaintView: View {
             }
             HStack(spacing: 8) {
                 Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(.secondary)
-                Slider(value: $brush, in: 16...256)
+                Slider(value: $brush, in: 6...80)
                 Image(systemName: "circle.fill").font(.system(size: 18)).foregroundStyle(.secondary)
             }
-            DisclosureGroup(isExpanded: $showSettings) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("강도 \(PromptBuilder.fmt(settings.wrappedValue.inpaintStrength))").font(.caption).frame(width: 64, alignment: .leading)
-                        Slider(value: settings.inpaintStrength, in: 0.1...1, step: 0.05)
-                    }
-                    HStack {
-                        Text("노이즈 \(PromptBuilder.fmt(settings.wrappedValue.inpaintNoise))").font(.caption).frame(width: 64, alignment: .leading)
-                        Slider(value: settings.inpaintNoise, in: 0...0.5, step: 0.05)
-                    }
-                    if source.comp != nil {
-                        Picker("프롬프트", selection: $useOriginal) {
-                            Text("이 이미지 프롬프트").tag(true)
-                            Text("지금 프롬프트 탭").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                    Text("강도가 높을수록 칠한 곳을 많이 바꿔요. 모델: \(NAIClient.inpaintModel(settings.wrappedValue.model))")
-                        .font(.caption2).foregroundStyle(.secondary)
+            Button { showSettings = true } label: {
+                HStack {
+                    Text("강도 \(PromptBuilder.fmt(store.lib.settings.inpaintStrength)) · \(useOriginal && source.comp != nil ? "이 이미지 프롬프트" : "지금 프롬프트 탭")")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }
-                .padding(.top, 6)
-            } label: {
-                Text("강도 \(PromptBuilder.fmt(settings.wrappedValue.inpaintStrength)) · \(source.comp != nil && useOriginal ? "이 이미지 프롬프트" : "지금 프롬프트 탭")")
-                    .font(.subheadline)
+                .font(.subheadline)
+                .foregroundStyle(Color.primary)
             }
-            Button { run() } label: {
-                Label(working ? "생성 중…" : (result == nil ? "인페인트" : "같은 마스크로 다시"), systemImage: "wand.and.stars")
-                    .frame(maxWidth: .infinity)
+            if !history.isEmpty {
+                HStack(spacing: 8) {
+                    Button {
+                        if let prev = history.popLast() { base = prev }
+                        note = "이전 이미지로 돌아갔어요"
+                    } label: { Label("이전 이미지", systemImage: "arrow.uturn.backward.circle") }
+                    .buttonStyle(.bordered)
+                    Button { run(reroll: true) } label: { Label("다시 뽑기", systemImage: "dice") }
+                        .buttonStyle(.bordered)
+                        .disabled(working || !Mask.hasPaint(strokes))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            Button { run(reroll: false) } label: {
+                Label(working ? "생성 중…" : "인페인트", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(working || !Mask.hasPaint(strokes))
-            Text(note ?? (Mask.hasPaint(strokes) ? "칠한 곳만 다시 그려요 · 결과는 갤러리에 저장" : "다시 그릴 곳을 손가락으로 칠해 주세요"))
+            Text(note ?? (Mask.hasPaint(strokes) ? "칠한 곳만 다시 그려요 · 두 손가락으로 확대·이동" : "한 손가락으로 칠하고, 두 손가락으로 확대·이동해요"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -288,8 +444,10 @@ struct InpaintView: View {
         .background(.bar)
     }
 
-    private func run() {
-        guard let img = RefFiles.render(base, width: w, height: h, cover: false),
+    /// reroll: 결과 대신 그 전 이미지에서 같은 마스크로 다시 (지금 결과를 바꿔치기)
+    private func run(reroll: Bool) {
+        let src = reroll ? (history.last ?? base) : base
+        guard let img = RefFiles.render(src, width: w, height: h, cover: false),
               let mask = Mask.png(strokes, width: w, height: h) else {
             note = "이미지를 준비하지 못했어요"
             return
@@ -300,13 +458,56 @@ struct InpaintView: View {
         Task {
             do {
                 let rec = try await gen.inpaint(image: img, mask: mask, width: w, height: h, comp: comp)
-                result = await gallery.full(rec.id)
-                showResult = true
-                note = gen.message
+                if let out = await gallery.full(rec.id) {
+                    if !reroll || history.isEmpty { history.append(src) }
+                    base = out
+                }
+                note = (gen.message ?? "인페인트 완료") + " · 마스크는 그대로라 이어서 다듬을 수 있어요"
             } catch {
                 note = error.localizedDescription
             }
             working = false
+        }
+    }
+}
+
+struct InpaintSettings: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Binding var useOriginal: Bool
+    let hasOriginal: Bool
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Slider(value: $store.lib.settings.inpaintStrength, in: 0.1...1, step: 0.05)
+                        Text(PromptBuilder.fmt(store.lib.settings.inpaintStrength)).monospacedDigit().frame(width: 40)
+                    }
+                } header: {
+                    Text("강도")
+                } footer: {
+                    Text("1(NAI 기본)이면 칠한 곳을 완전히 새로 그리고, 낮출수록 원래 모습을 더 남겨요")
+                }
+                Section {
+                    Picker("프롬프트", selection: $useOriginal) {
+                        Text("지금 프롬프트 탭").tag(false)
+                        Text("이 이미지 프롬프트").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!hasOriginal)
+                } footer: {
+                    Text(hasOriginal ? "NAI처럼 기본은 지금 프롬프트 탭에 적힌 프롬프트예요" : "이 이미지에는 프롬프트 정보가 없어서 지금 프롬프트 탭을 써요")
+                }
+                Section {
+                    LabeledContent("모델", value: NAIClient.inpaintModel(store.lib.settings.model))
+                }
+            }
+            .navigationTitle("인페인트 설정")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
         }
     }
 }

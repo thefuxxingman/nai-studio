@@ -122,13 +122,15 @@ enum NAIClient {
         return model.hasSuffix("-inpainting") ? model : model + "-inpainting"
     }
 
-    /// 생성 요청을 인페인트(infill) 요청으로 바꾼다. mask는 흰색 = 다시 그릴 곳
-    static func makeInfill(_ body: inout [String: Any], model: String, image: Data, mask: Data, strength: Double, noise: Double, seed: UInt32) {
+    /// 생성 요청을 인페인트(infill) 요청으로 바꾼다. mask는 흰색 = 다시 그릴 곳.
+    /// NAI 웹의 '인페인트 강도' 슬라이더는 inpaintImg2ImgStrength (칠한 곳 안의 디노이즈). 노이즈 설정은 인페인트에 없다
+    static func makeInfill(_ body: inout [String: Any], model: String, image: Data, mask: Data, strength: Double, seed: UInt32) {
         guard var p = body["parameters"] as? [String: Any] else { return }
         p["image"] = image.base64EncodedString()
         p["mask"] = mask.base64EncodedString()
+        p["inpaintImg2ImgStrength"] = strength
         p["strength"] = strength
-        p["noise"] = noise
+        p["noise"] = 0
         p["add_original_image"] = true
         p["extra_noise_seed"] = Int(seed)
         body["parameters"] = p
