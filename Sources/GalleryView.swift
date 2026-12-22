@@ -1,0 +1,360 @@
+import SwiftUI
+
+struct GalleryView: View {
+    @Environment(Gallery.self) private var gallery
+    @Environment(Store.self) private var store
+    @Environment(Generator.self) private var gen
+    @State private var selecting = false
+    @State private var sel = Set<String>()
+    @State private var saving = false
+    @State private var clean: CleanKind?
+    @State private var showStorage = false
+
+    enum CleanKind: String, Identifiable {
+        case saved, nofav, all, selected
+        var id: String { rawValue }
+    }
+
+    private let cols = [GridItem(.adaptive(minimum: 104), spacing: 3)]
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    DisclosureGroup(isExpanded: $showStorage) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("이미지는 이 앱 안에 저장돼요 (아이폰 설정 › 일반 › 저장 공간에서 이 앱 용량으로 보여요). 지우면 그만큼 돌아와요.")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Toggle("앨범에 저장하면 앱에서는 지우기 (★ 제외)", isOn: $store.lib.settings.autoDelete)
+                            Stepper("최대 \(store.lib.settings.keep)장 보관", value: $store.lib.settings.keep, in: 20...2000, step: 10)
+                            HStack {
+                                Button("저장한 것 지우기") { clean = .saved }
+                                    .disabled(!gallery.items.contains { $0.saved && !$0.fav })
+                                Button("★ 빼고 전부") { clean = .nofav }
+                                Button("전부", role: .destructive) { clean = .all }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        Text("\(gallery.items.count)장 · \(byteText(gallery.totalBytes))")
+                            .font(.subheadline)
+                    }
+                    .padding(.horizontal)
+
+                    if gallery.items.isEmpty {
+                        Text("아직 생성한 이미지가 없어요")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
+                    }
+                    LazyVGrid(columns: cols, spacing: 3) {
+                        ForEach(gallery.items) { r in
+                            cell(r)
+                        }
+                    }
+                }
+                .padding(.bottom, 20)
+            }
+            .navigationTitle("갤러리")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(selecting ? "완료" : "선택") {
+                        selecting.toggle()
+                        sel.removeAll()
+                    }
+                }
+                if selecting {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button(sel.count == gallery.items.count ? "해제" : "전체") {
+                            if sel.count == gallery.items.count { sel.removeAll() } else { sel = Set(gallery.items.map(\.id)) }
+                        }
+                        Spacer()
+                        Text("\(sel.count)장").font(.caption)
+                        Spacer()
+                        Button { save() } label: { Label("앨범 저장", systemImage: "square.and.arrow.down") }
+                            .disabled(sel.isEmpty || saving)
+                        Button(role: .destructive) { clean = .selected } label: { Image(systemName: "trash") }
+                            .disabled(sel.isEmpty)
+                    }
+                }
+            }
+            .confirmationDialog(cleanTitle, isPresented: Binding(get: { clean != nil }, set: { if !$0 { clean = nil } }), titleVisibility: .visible) {
+                Button("지우기", role: .destructive) { doClean() }
+            } message: {
+                Text("사진 앱에 저장한 사본은 그대로 남아요")
+            }
+        }
+    }
+
+    private func cell(_ r: ImageRecord) -> some View {
+        Color.clear
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay { ThumbView(id: r.id) }
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                if r.fav {
+                    Image(systemName: "star.fill").font(.caption).foregroundStyle(Theme.accent).padding(5).shadow(radius: 2)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if selecting {
+                    Image(systemName: sel.contains(r.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(sel.contains(r.id) ? Theme.accent : Color.white)
+                        .shadow(radius: 2)
+                        .padding(5)
+                } else if r.saved {
+                    Image(systemName: "checkmark.icloud").font(.caption2).foregroundStyle(.white).padding(5).shadow(radius: 2)
+                }
+            }
+            .overlay {
+                if selecting && sel.contains(r.id) { Rectangle().stroke(Theme.accent, lineWidth: 3) }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if selecting {
+                    if sel.contains(r.id) { sel.remove(r.id) } else { sel.insert(r.id) }
+                } else {
+                    gallery.viewing = ViewerRequest(id: r.id)
+                }
+            }
+    }
+
+    private var cleanTitle: String {
+        switch clean {
+        case .saved: return "앨범에 저장한 이미지 \(gallery.items.filter { $0.saved && !$0.fav }.count)장을 지울까요?"
+        case .nofav: return "★ 아닌 이미지 \(gallery.items.filter { !$0.fav }.count)장을 지울까요?"
+        case .all: return "★ 포함 모든 이미지 \(gallery.items.count)장을 지울까요?"
+        case .selected: return "고른 \(sel.count)장을 지울까요?"
+        case nil: return ""
+        }
+    }
+
+    private func doClean() {
+        let ids: Set<String>
+        switch clean {
+        case .saved: ids = Set(gallery.items.filter { $0.saved && !$0.fav }.map(\.id))
+        case .nofav: ids = Set(gallery.items.filter { !$0.fav }.map(\.id))
+        case .all: ids = Set(gallery.items.map(\.id))
+        case .selected: ids = sel
+        case nil: ids = []
+        }
+        gallery.delete(ids)
+        sel.subtract(ids)
+        gen.message = "\(ids.count)장 지웠어요"
+        clean = nil
+    }
+
+    private func save() {
+        let ids = Array(sel)
+        saving = true
+        Task {
+            do {
+                let n = try await gallery.saveToPhotos(ids, autoDelete: store.lib.settings.autoDelete)
+                gen.message = "\(n)장을 'NAI Studio' 앨범에 저장했어요"
+                sel.removeAll()
+                selecting = false
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+}
+
+struct ImageViewer: View {
+    @Environment(Gallery.self) private var gallery
+    @Environment(Store.self) private var store
+    @Environment(Generator.self) private var gen
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: String
+    @State private var showInfo = false
+    @State private var chrome = true
+    @State private var saving = false
+
+    init(startID: String) {
+        _current = State(initialValue: startID)
+    }
+
+    private var rec: ImageRecord? { gallery.record(current) }
+
+    var body: some View {
+        NavigationStack {
+            TabView(selection: $current) {
+                ForEach(gallery.items) { r in
+                    ZoomImage(id: r.id).tag(r.id)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background(Color.black.ignoresSafeArea())
+            .onTapGesture { chrome.toggle() }
+            .toolbar(chrome ? .visible : .hidden, for: .navigationBar, .bottomBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                }
+                ToolbarItem(placement: .principal) {
+                    if let i = gallery.items.firstIndex(where: { $0.id == current }) {
+                        Text("\(i + 1) / \(gallery.items.count)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button { gallery.toggleFav(current) } label: {
+                        Image(systemName: rec?.fav == true ? "star.fill" : "star")
+                    }
+                    Spacer()
+                    Button { save() } label: { Image(systemName: "square.and.arrow.down") }.disabled(saving)
+                    Spacer()
+                    Button {
+                        if let r = rec { gen.pin(r.comp); dismiss() }
+                    } label: { Image(systemName: "arrow.triangle.2.circlepath") }
+                    Spacer()
+                    Button { showInfo = true } label: { Image(systemName: "info.circle") }
+                    Spacer()
+                    Button(role: .destructive) { deleteCurrent() } label: { Image(systemName: "trash") }
+                }
+            }
+            .sheet(isPresented: $showInfo) {
+                if let r = rec { InfoSheet(rec: r) }
+            }
+        }
+    }
+
+    private func save() {
+        let id = current
+        let next = neighbor(of: id)
+        saving = true
+        Task {
+            do {
+                let n = try await gallery.saveToPhotos([id], autoDelete: store.lib.settings.autoDelete)
+                gen.message = n > 0 ? "앨범에 저장했어요" : "저장할 파일이 없어요"
+                if gallery.record(id) == nil { moveOrClose(next) }
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+
+    private func neighbor(of id: String) -> String? {
+        guard let i = gallery.items.firstIndex(where: { $0.id == id }) else { return nil }
+        if i + 1 < gallery.items.count { return gallery.items[i + 1].id }
+        if i > 0 { return gallery.items[i - 1].id }
+        return nil
+    }
+
+    private func moveOrClose(_ next: String?) {
+        if let next { current = next } else { dismiss() }
+    }
+
+    private func deleteCurrent() {
+        let next = neighbor(of: current)
+        gallery.delete([current])
+        moveOrClose(next)
+    }
+}
+
+struct ZoomImage: View {
+    let id: String
+    @Environment(Gallery.self) private var gallery
+    @State private var img: UIImage?
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var dragBase: CGSize = .zero
+
+    private var drag: some Gesture {
+        DragGesture()
+            .onChanged { v in
+                offset = CGSize(width: dragBase.width + v.translation.width, height: dragBase.height + v.translation.height)
+            }
+            .onEnded { _ in dragBase = offset }
+    }
+
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { v in scale = max(1, base * v.magnification) }
+            .onEnded { _ in
+                base = scale
+                if scale <= 1.01 { reset() }
+            }
+    }
+
+    private func reset() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            scale = 1
+            base = 1
+            offset = .zero
+            dragBase = .zero
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let img {
+                    Image(uiImage: img).resizable().scaledToFit()
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .scaleEffect(scale)
+            .offset(offset)
+            .gesture(pinch)
+            .simultaneousGesture(drag, including: scale > 1 ? .all : .subviews)
+            .onTapGesture(count: 2) {
+                if scale > 1 {
+                    reset()
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        scale = 2.5
+                        base = 2.5
+                    }
+                }
+            }
+        }
+        .task(id: id) { img = await gallery.full(id) }
+    }
+}
+
+struct InfoSheet: View {
+    let rec: ImageRecord
+    @Environment(Generator.self) private var gen
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    FlowLayout(spacing: 5) {
+                        ForEach(Array(rec.comp.labels.enumerated()), id: \.offset) { _, l in Chip(text: l) }
+                    }
+                    Text("\(rec.date.formatted(date: .abbreviated, time: .shortened)) · seed \(rec.seed) · \(rec.model) · \(byteText(rec.bytes))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextBlock(title: "메인", text: rec.comp.main)
+                    ForEach(Array(rec.comp.chars.enumerated()), id: \.offset) { i, x in
+                        if !x.prompt.isEmpty { TextBlock(title: "캐릭터 \(i + 1)", text: x.prompt) }
+                    }
+                    TextBlock(title: "네거티브", text: rec.comp.neg)
+                }
+                .padding()
+            }
+            .navigationTitle("정보")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        UIPasteboard.general.string = PromptBuilder.text(rec.comp)
+                        gen.message = "프롬프트를 복사했어요"
+                    } label: { Image(systemName: "doc.on.doc") }
+                }
+            }
+        }
+    }
+}

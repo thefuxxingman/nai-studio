@@ -1,0 +1,92 @@
+name: Build IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Sources/**', 'project.yml', '.github/workflows/build.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      BUILD_NO: ${{ github.run_number }}
+      VERSION: 0.1.${{ github.run_number }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project NAIStudio.xcodeproj -scheme NAIStudio \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NO" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/NAIStudio.app Payload/
+          zip -qry NAIStudio.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NAIStudio-ipa
+          path: NAIStudio.ipa
+      # SideStore용: 릴리스에 IPA와 소스 정보(source.json)를 올린다
+      - name: Make SideStore source
+        run: |
+          SIZE=$(stat -f%z NAIStudio.ipa)
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          MSG=$(git log -1 --pretty=%s | sed 's/"/\\"/g')
+          cat > source.json <<JSON
+          {
+            "name": "NAIStudio",
+            "identifier": "com.besturz.naistudio.source",
+            "subtitle": "개인용 NovelAI 생성기",
+            "apps": [
+              {
+                "name": "NAIStudio",
+                "bundleIdentifier": "com.besturz.naistudio",
+                "developerName": "Besturz",
+                "subtitle": "개인용 NovelAI V5 생성기",
+                "localizedDescription": "개인용 NovelAI V5 생성기",
+                "iconURL": "https://raw.githubusercontent.com/$REPO/main/Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+                "tintColor": "F5C26B",
+                "category": "utilities",
+                "versions": [
+                  {
+                    "version": "$VERSION",
+                    "buildVersion": "$BUILD_NO",
+                    "date": "$DATE",
+                    "localizedDescription": "$MSG",
+                    "downloadURL": "https://github.com/$REPO/releases/download/build-$BUILD_NO/NAIStudio.ipa",
+                    "size": $SIZE,
+                    "minOSVersion": "27.0"
+                  }
+                ],
+                "appPermissions": {
+                  "entitlements": [],
+                  "privacy": { "NSPhotoLibraryUsageDescription": "생성한 이미지를 앨범에 저장합니다." }
+                }
+              }
+            ],
+            "news": []
+          }
+          JSON
+          python3 -m json.tool source.json > /dev/null
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$BUILD_NO" NAIStudio.ipa source.json \
+            --repo "$REPO" --title "$VERSION" --notes "$(git log -1 --pretty=%s)" --latest
+          # 오래된 빌드(build-*)는 최근 5개만 남기고 정리. checkpoint-* 는 지우지 않는다
+          gh release list --repo "$REPO" --limit 100 --json tagName -q '.[].tagName' | grep '^build-' | tail -n +6 | while read t; do
+            gh release delete "$t" --repo "$REPO" --yes --cleanup-tag || true
+          done

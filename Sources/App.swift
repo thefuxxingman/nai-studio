@@ -1,0 +1,85 @@
+import SwiftUI
+
+enum Theme {
+    static let accent = Color(red: 0.96, green: 0.76, blue: 0.42)
+}
+
+struct IDBox: Identifiable, Hashable {
+    let id: String
+}
+
+@main
+struct NAIStudioApp: App {
+    @State private var store: Store
+    @State private var gallery: Gallery
+    @State private var gen: Generator
+
+    init() {
+        let s = Store()
+        let g = Gallery()
+        _store = State(initialValue: s)
+        _gallery = State(initialValue: g)
+        _gen = State(initialValue: Generator(store: s, gallery: g))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(store)
+                .environment(gallery)
+                .environment(gen)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(Store.self) private var store
+    @Environment(Gallery.self) private var gallery
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        @Bindable var gallery = gallery
+        TabView {
+            Tab("장면", systemImage: "wand.and.stars") { SceneView() }
+            Tab("갤러리", systemImage: "photo.on.rectangle") { GalleryView() }
+            Tab("보관함", systemImage: "tray.full") { LibraryView() }
+            Tab("설정", systemImage: "gearshape") { SettingsView() }
+        }
+        .overlay(alignment: .top) { ToastView() }
+        .fullScreenCover(item: $gallery.viewing) { req in
+            ImageViewer(startID: req.id)
+        }
+        .onChange(of: phase) { _, p in
+            if p != .active { store.saveNow() }
+        }
+    }
+}
+
+struct ToastView: View {
+    @Environment(Generator.self) private var gen
+
+    var body: some View {
+        VStack {
+            if let m = gen.message {
+                Text(m)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 4)
+                    .padding(.horizontal)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { gen.message = nil }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: gen.message)
+        .task(id: gen.message) {
+            guard gen.message != nil else { return }
+            try? await Task.sleep(for: .seconds(3.5))
+            gen.message = nil
+        }
+    }
+}

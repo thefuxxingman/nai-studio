@@ -1,0 +1,318 @@
+import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+
+struct LibraryView: View {
+    @Environment(Store.self) private var store
+    @Environment(Generator.self) private var gen
+    @State private var presetName = ""
+    @State private var photo: PhotosPickerItem?
+    @State private var importing = false
+    @State private var importMode: ImportMode = .png
+    @State private var exportURL: URL?
+    @State private var loadPreset: Preset?
+    @State private var overwritePreset: Preset?
+
+    enum ImportMode {
+        case png, script, library
+        var types: [UTType] {
+            switch self {
+            case .png: return [.png, .image]
+            case .script, .library: return [.json, .plainText, .data]
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        TextField("지금 장면을 프리셋으로", text: $presetName)
+                        Button("저장") {
+                            let name = presetName.trimmingCharacters(in: .whitespaces)
+                            store.lib.presets.append(Preset(name: name.isEmpty ? "프리셋 \(store.lib.presets.count + 1)" : name, recipe: store.lib.recipe))
+                            presetName = ""
+                            gen.message = "프리셋을 저장했어요"
+                        }
+                    }
+                    ForEach(store.lib.presets) { p in
+                        Button { loadPreset = p } label: { Text(p.name).foregroundStyle(Color.primary) }
+                            .swipeActions(edge: .leading) {
+                                Button("덮어쓰기") { overwritePreset = p }.tint(.orange)
+                            }
+                    }
+                    .onDelete { store.lib.presets.remove(atOffsets: $0) }
+                    .onMove { store.lib.presets.move(fromOffsets: $0, toOffset: $1) }
+                } header: {
+                    Text("프리셋")
+                } footer: {
+                    Text("기본 프롬프트·캐릭터 칸·줄 선택을 통째로 저장해요. 왼쪽으로 밀면 삭제, 오른쪽으로 밀면 덮어쓰기")
+                }
+
+                Section("목록") {
+                    NavigationLink { CharactersView() } label: { LabeledContent("캐릭터", value: "\(store.lib.chars.count)") }
+                    NavigationLink { WildcardsView() } label: { LabeledContent("와일드카드", value: "\(store.lib.wild.count)") }
+                    NavigationLink { RowsManageView() } label: { LabeledContent("줄(질문) 관리", value: "\(store.lib.rows.count)") }
+                }
+
+                Section {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label("사진에서 프롬프트 가져오기", systemImage: "photo")
+                    }
+                    Button { importMode = .png; importing = true } label: {
+                        Label("파일(PNG)에서 프롬프트 가져오기", systemImage: "doc")
+                    }
+                    Button { importMode = .script; importing = true } label: {
+                        Label("유저스크립트 백업 가져오기", systemImage: "curlybraces")
+                    }
+                } header: {
+                    Text("가져오기")
+                } footer: {
+                    Text("NAI에서 만든 PNG 원본에 남아 있는 프롬프트를 새 프리셋으로 만들어요. 유저스크립트 백업은 캐릭터·카테고리(줄)·와일드카드·프리셋을 합쳐요")
+                }
+
+                Section("백업") {
+                    if let exportURL {
+                        ShareLink(item: exportURL) { Label("앱 데이터 내보내기", systemImage: "square.and.arrow.up") }
+                    }
+                    Button { importMode = .library; importing = true } label: {
+                        Label("앱 데이터 불러오기 (지금 것을 덮어씀)", systemImage: "square.and.arrow.down")
+                    }
+                }
+            }
+            .navigationTitle("보관함")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { exportURL = store.exportFile() }
+            .onChange(of: photo) {
+                guard let item = photo else { return }
+                Task {
+                    let got = try? await item.loadTransferable(type: Data.self)
+                    if let d = got ?? nil { importPNG(d) } else { gen.message = "사진을 읽지 못했어요" }
+                    photo = nil
+                }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: importMode.types) { result in
+                guard case .success(let url) = result else { return }
+                let ok = url.startAccessingSecurityScopedResource()
+                defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                guard let d = try? Data(contentsOf: url) else { gen.message = "파일을 읽지 못했어요"; return }
+                switch importMode {
+                case .png: importPNG(d)
+                case .script: importScript(d)
+                case .library: importLibrary(d)
+                }
+            }
+            .confirmationDialog("'\(loadPreset?.name ?? "")'을 불러올까요?", isPresented: Binding(get: { loadPreset != nil }, set: { if !$0 { loadPreset = nil } }), titleVisibility: .visible) {
+                Button("불러오기") {
+                    if let p = loadPreset { store.lib.recipe = p.recipe; gen.message = "'\(p.name)'을 불러왔어요" }
+                    loadPreset = nil
+                }
+            } message: {
+                Text("지금 장면 구성은 바뀌어요. 필요하면 먼저 프리셋으로 저장하세요")
+            }
+            .confirmationDialog("'\(overwritePreset?.name ?? "")'을 지금 장면으로 덮어쓸까요?", isPresented: Binding(get: { overwritePreset != nil }, set: { if !$0 { overwritePreset = nil } }), titleVisibility: .visible) {
+                Button("덮어쓰기", role: .destructive) {
+                    if let p = overwritePreset, let i = store.lib.presets.firstIndex(where: { $0.id == p.id }) {
+                        store.lib.presets[i].recipe = store.lib.recipe
+                        gen.message = "덮어썼어요"
+                    }
+                    overwritePreset = nil
+                }
+            }
+        }
+    }
+
+    private func importPNG(_ d: Data) {
+        guard let r = PNGMeta.recipe(from: d, base: store.lib.recipe) else {
+            gen.message = "프롬프트 정보가 없는 이미지예요 (NAI 원본 PNG여야 해요)"
+            return
+        }
+        let df = DateFormatter()
+        df.dateFormat = "M/d HH:mm"
+        let name = "이미지에서 가져옴 \(df.string(from: Date()))"
+        store.lib.presets.append(Preset(name: name, recipe: r))
+        store.lib.recipe = r
+        gen.message = "'\(name)' 프리셋으로 저장하고 적용했어요"
+    }
+
+    private func importScript(_ d: Data) {
+        do {
+            var lib = store.lib
+            let (rows, chars, presets) = try ScriptBackup.merge(d, into: &lib)
+            store.lib = lib
+            gen.message = "줄 \(rows)개 · 캐릭터 \(chars)명 · 프리셋 \(presets)개를 가져왔어요"
+        } catch {
+            gen.message = error.localizedDescription
+        }
+    }
+
+    private func importLibrary(_ d: Data) {
+        do {
+            store.lib = try JSONDecoder().decode(Library.self, from: d)
+            gen.message = "앱 데이터를 불러왔어요"
+        } catch {
+            gen.message = "앱 데이터 형식이 아니에요"
+        }
+    }
+}
+
+struct CharactersView: View {
+    @Environment(Store.self) private var store
+    @State private var q = ""
+
+    var body: some View {
+        let low = q.lowercased()
+        List {
+            ForEach(store.lib.chars.filter { low.isEmpty || $0.name.lowercased().contains(low) || $0.tag.lowercased().contains(low) }) { c in
+                NavigationLink { CharEditor(charID: c.id) } label: {
+                    VStack(alignment: .leading) {
+                        Text(c.name.isEmpty ? c.tag : c.name)
+                        if !c.name.isEmpty { Text(c.tag).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            .onDelete { idx in
+                let visible = store.lib.chars.filter { low.isEmpty || $0.name.lowercased().contains(low) || $0.tag.lowercased().contains(low) }
+                let ids = Set(idx.map { visible[$0].id })
+                store.lib.chars.removeAll { ids.contains($0.id) }
+            }
+        }
+        .searchable(text: $q, prompt: "이름이나 태그")
+        .navigationTitle("캐릭터")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                NavigationLink { CharacterImportView() } label: { Image(systemName: "square.and.arrow.down") }
+                Button {
+                    store.lib.chars.insert(CharacterTag(name: "", tag: ""), at: 0)
+                } label: { Image(systemName: "plus") }
+            }
+        }
+    }
+}
+
+struct CharEditor: View {
+    @Environment(Store.self) private var store
+    let charID: String
+
+    private func b(_ kp: WritableKeyPath<CharacterTag, String>) -> Binding<String> {
+        Binding(
+            get: { store.lib.chars.first { $0.id == charID }?[keyPath: kp] ?? "" },
+            set: { v in if let i = store.lib.chars.firstIndex(where: { $0.id == charID }) { store.lib.chars[i][keyPath: kp] = v } }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section("표시 이름") { TextField("예: 미쿠", text: b(\.name)) }
+            Section {
+                TextField("예: hatsune miku", text: b(\.tag))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+            } header: { Text("단부루 태그") }
+            Section {
+                TextField("선택", text: b(\.extra), axis: .vertical).lineLimit(1...6)
+            } header: { Text("항상 같이 붙일 태그") } footer: { Text("기본 의상을 확실히 잡고 싶을 때 등") }
+        }
+        .navigationTitle("캐릭터")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct WildcardsView: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.lib.wild) { w in
+                    NavigationLink { WildEditor(wildID: w.id) } label: {
+                        VStack(alignment: .leading) {
+                            Text(verbatim: "__\(w.name)__").font(.body.monospaced())
+                            Text("\(w.text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") }.count)줄")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onDelete { store.lib.wild.remove(atOffsets: $0) }
+            } footer: {
+                Text(verbatim: "칩이나 기본 프롬프트 어디에든 __이름__을 쓰면 목록에서 한 줄이 무작위로 들어가요. ||a|b||도 돼요")
+            }
+        }
+        .navigationTitle("와일드카드")
+        .toolbar {
+            Button { store.lib.wild.append(Wildcard(name: "새이름\(store.lib.wild.count + 1)", text: "")) } label: { Image(systemName: "plus") }
+        }
+    }
+}
+
+struct WildEditor: View {
+    @Environment(Store.self) private var store
+    let wildID: String
+
+    private func b(_ kp: WritableKeyPath<Wildcard, String>) -> Binding<String> {
+        Binding(
+            get: { store.lib.wild.first { $0.id == wildID }?[keyPath: kp] ?? "" },
+            set: { v in if let i = store.lib.wild.firstIndex(where: { $0.id == wildID }) { store.lib.wild[i][keyPath: kp] = v } }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("이름", text: b(\.name))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+            } header: { Text("이름") } footer: { Text(verbatim: "공백·밑줄 없이. 쓸 때는 __이름__") }
+            Section("한 줄에 하나씩") {
+                TextEditor(text: b(\.text))
+                    .font(.body.monospaced())
+                    .frame(minHeight: 260)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+            }
+        }
+        .navigationTitle("와일드카드")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct RowsManageView: View {
+    @Environment(Store.self) private var store
+    @Environment(Generator.self) private var gen
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.lib.rows) { r in
+                    NavigationLink { RowSettingsForm(rowID: r.id) } label: {
+                        VStack(alignment: .leading) {
+                            Text(r.title)
+                            Text("\(r.section) · \(r.target.label) · 칩 \(r.items.count)개").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .onMove { store.lib.rows.move(fromOffsets: $0, toOffset: $1) }
+                .onDelete { idx in
+                    for i in idx { store.lib.recipe.rows[store.lib.rows[i].id] = nil }
+                    store.lib.rows.remove(atOffsets: idx)
+                }
+            } footer: {
+                Text("순서 = 캐릭터 칸 안에서 태그가 놓이는 순서예요. 편집을 눌러 끌어서 바꿔요")
+            }
+            Section {
+                Button {
+                    store.lib.rows.append(Row(title: "새 줄", section: "내 줄", target: .lead, multi: true))
+                } label: { Label("새 줄 추가", systemImage: "plus") }
+                Button {
+                    let have = Set(store.lib.rows.map(\.id))
+                    let missing = Seed.rows().filter { !have.contains($0.id) }
+                    store.lib.rows.append(contentsOf: missing)
+                    gen.message = missing.isEmpty ? "빠진 기본 줄이 없어요" : "기본 줄 \(missing.count)개를 다시 넣었어요"
+                } label: { Label("지운 기본 줄 다시 넣기", systemImage: "arrow.uturn.backward") }
+            }
+        }
+        .navigationTitle("줄 관리")
+        .toolbar { EditButton() }
+    }
+}

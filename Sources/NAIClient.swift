@@ -1,0 +1,128 @@
+import Foundation
+
+enum NAIClient {
+    static let base = "https://image.novelai.net"
+
+    static let models: [(String, String)] = [
+        ("nai-diffusion-5-full", "V5 Full"),
+        ("nai-diffusion-5-curated", "V5 Curated"),
+        ("nai-diffusion-4-5-full", "V4.5 Full"),
+        ("nai-diffusion-4-5-curated", "V4.5 Curated"),
+    ]
+    static let samplers = ["k_euler_ancestral", "k_euler", "k_dpmpp_2s_ancestral", "k_dpmpp_2m_sde", "k_dpmpp_2m", "k_dpmpp_sde"]
+    static let noises = ["karras", "exponential", "polyexponential", "native"]
+
+    static func body(_ c: Composition, _ s: GenSettings, seed: UInt32) -> [String: Any] {
+        let (w, h) = s.dimensions
+        let chars = c.chars.filter { !$0.prompt.isEmpty }
+        let useCoords = chars.contains { $0.hasPos }
+        func center(_ x: CharPrompt) -> [String: Any] { ["x": x.x, "y": x.y] }
+        let params: [String: Any] = [
+            "params_version": 4,
+            "width": w, "height": h,
+            "scale": s.scale, "sampler": s.sampler, "steps": s.steps,
+            "seed": Int(seed), "n_samples": 1,
+            "ucPreset": 3, "qualityToggle": false,
+            "dynamic_thresholding": false, "controlnet_strength": 1, "legacy": false,
+            "add_original_image": true, "cfg_rescale": s.rescale, "noise_schedule": s.noise,
+            "legacy_v3_extend": false, "skip_cfg_above_sigma": NSNull(),
+            "use_coords": useCoords, "legacy_uc": false,
+            "normalize_reference_strength_multiple": true,
+            "deliberate_euler_ancestral_bug": false, "prefer_brownian": true,
+            "prompt": c.main, "negative_prompt": c.neg,
+            "characterPrompts": chars.map { ["prompt": $0.prompt, "uc": $0.uc, "center": center($0), "enabled": true] as [String: Any] },
+            "v4_prompt": [
+                "caption": [
+                    "base_caption": c.main,
+                    "char_captions": chars.map { ["char_caption": $0.prompt, "centers": [center($0)]] as [String: Any] },
+                ] as [String: Any],
+                "use_coords": useCoords, "use_order": true,
+            ] as [String: Any],
+            "v4_negative_prompt": [
+                "caption": [
+                    "base_caption": c.neg,
+                    "char_captions": chars.map { ["char_caption": $0.uc, "centers": [center($0)]] as [String: Any] },
+                ] as [String: Any],
+                "legacy_uc": false,
+            ] as [String: Any],
+        ]
+        return ["input": c.main, "model": s.model, "action": "generate", "parameters": params]
+    }
+
+    /// 무료 조건(28스텝 이하, 1024×1024 픽셀 이하, 1장)을 넘으면 이유를 돌려준다
+    static func guardCheck(_ s: GenSettings) -> String? {
+        let (w, h) = s.dimensions
+        if s.steps > 28 { return "스텝 \(s.steps) > 28" }
+        if w * h > 1_048_576 { return "해상도 \(w)×\(h)가 무료 범위를 넘어요" }
+        return nil
+    }
+
+    static func generate(body: [String: Any], token: String) async throws -> Data {
+        var req = URLRequest(url: URL(string: base + "/ai/generate-image")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 180
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw AppError("HTTP \(code) \(errorText(data))") }
+        return try Zip.firstFile(data)
+    }
+
+    static func anlas(token: String) async throws -> Int {
+        var req = URLRequest(url: URL(string: base + "/user/subscription")!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 30
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw AppError("HTTP \(code) \(errorText(data))") }
+        let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        if let d = j["trainingStepsLeft"] as? [String: Any] {
+            return d.values.reduce(0) { $0 + ((($1 as? NSNumber)?.intValue) ?? 0) }
+        }
+        return (j["trainingStepsLeft"] as? NSNumber)?.intValue ?? 0
+    }
+
+    static func errorText(_ d: Data) -> String {
+        if let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let m = j["message"] as? String { return m }
+        return String(decoding: d.prefix(160), as: UTF8.self)
+    }
+}
+
+enum Zip {
+    /// NAI 응답 ZIP에서 첫 파일(image_0.png)을 꺼낸다
+    static func firstFile(_ data: Data) throws -> Data {
+        let b = [UInt8](data)
+        func u16(_ o: Int) -> Int { Int(b[o]) | Int(b[o + 1]) << 8 }
+        func u32(_ o: Int) -> Int { u16(o) | u16(o + 2) << 16 }
+        guard b.count > 30, u32(0) == 0x04034b50 else {
+            throw AppError("응답이 ZIP이 아니에요: " + String(decoding: data.prefix(120), as: UTF8.self))
+        }
+        var method = u16(8)
+        var csize = u32(18)
+        var lho = 0
+        var i = b.count - 22
+        let stop = max(0, b.count - 65557)
+        while i >= stop {
+            if u32(i) == 0x06054b50 {
+                let cd = u32(i + 16)
+                if cd + 46 <= b.count {
+                    method = u16(cd + 10)
+                    csize = u32(cd + 20)
+                    lho = u32(cd + 42)
+                }
+                break
+            }
+            i -= 1
+        }
+        let start = lho + 30 + u16(lho + 26) + u16(lho + 28)
+        guard start + csize <= b.count else { throw AppError("ZIP이 잘려 있어요") }
+        let chunk = Data(b[start..<(start + csize)])
+        switch method {
+        case 0: return chunk
+        case 8: return try (chunk as NSData).decompressed(using: .zlib) as Data
+        default: throw AppError("지원하지 않는 압축 방식 \(method)")
+        }
+    }
+}

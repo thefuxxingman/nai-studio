@@ -1,0 +1,210 @@
+import Foundation
+import UIKit
+
+@MainActor @Observable
+final class Generator {
+    let store: Store
+    let gallery: Gallery
+
+    private(set) var current: Composition?
+    private(set) var pinned = false
+    var busy = false
+    var running = false
+    var stopRequested = false
+    var loopCount = 0
+    var batchCount = 0
+    var nextAt: Date?
+    var anlas: Int?
+    var message: String?
+    var lastID: String?
+    @ObservationIgnored private var batchDone = false
+    @ObservationIgnored private var fp = 0
+
+    init(store: Store, gallery: Gallery) {
+        self.store = store
+        self.gallery = gallery
+    }
+
+    private var settings: GenSettings { store.lib.settings }
+    private var perBatch: Int { settings.mode == "single" ? 1 : max(1, settings.batch) }
+
+    private func fingerprint() -> Int {
+        var h = Hasher()
+        h.combine(store.lib.recipe)
+        h.combine(store.lib.rows)
+        h.combine(store.lib.chars)
+        h.combine(store.lib.wild)
+        return h.finalize()
+    }
+
+    /// 다음에 보낼 프롬프트. 구성이 바뀌었으면 새로 굴린다
+    @discardableResult
+    func composition() -> Composition {
+        if let c = current, pinned || fp == fingerprint() { return c }
+        let c = PromptBuilder.roll(store.lib)
+        current = c
+        fp = fingerprint()
+        pinned = false
+        batchCount = 0
+        return c
+    }
+
+    func reroll() {
+        advanceCycles()
+        pinned = false
+        current = nil
+        composition()
+    }
+
+    /// 갤러리 이미지의 프롬프트로 고정
+    func pin(_ c: Composition) {
+        current = c
+        pinned = true
+        batchCount = 0
+        message = "이 프롬프트로 고정했어요 (🎲로 해제)"
+    }
+
+    private func advanceCycles() {
+        guard let c = current, !pinned else { return }
+        for k in c.used { store.lib.cycle[k, default: 0] += 1 }
+    }
+
+    private func advance() {
+        batchCount += 1
+        if batchCount >= perBatch {
+            batchCount = 0
+            batchDone = true
+            if !pinned {
+                advanceCycles()
+                current = nil
+            }
+        }
+    }
+
+    var statusText: String {
+        var s = settings.mode == "single" ? "한 장씩" : "\(settings.mode == "batch" ? "묶음" : "반복") \(batchCount)/\(perBatch)"
+        if running {
+            s += " · \(loopCount)/\(settings.total)"
+            if busy { s += " · 생성 중" } else if let n = nextAt { s += " · \(max(0, Int(n.timeIntervalSinceNow.rounded(.up))))초" }
+        } else if busy {
+            s += " · 생성 중…"
+        }
+        return s
+    }
+
+    // MARK: 생성
+
+    func generateOne() async throws {
+        let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw AppError("설정 탭에서 API 토큰을 넣어 주세요") }
+        if settings.guardFree, let why = NAIClient.guardCheck(settings) { throw AppError("⛔ 무료 조건 초과: \(why)") }
+        let c = composition()
+        let seed = UInt32.random(in: 1..<UInt32.max)
+        let body = NAIClient.body(c, settings, seed: seed)
+        busy = true
+        defer { busy = false }
+        let bg = UIApplication.shared.beginBackgroundTask(withName: "nai-generate", expirationHandler: nil)
+        defer { UIApplication.shared.endBackgroundTask(bg) }
+        let png = try await NAIClient.generate(body: body, token: token)
+        let rec = try gallery.add(png: png, comp: c, seed: seed, model: settings.model)
+        lastID = rec.id
+        advance()
+        gallery.prune(keep: settings.keep)
+    }
+
+    func single() async {
+        guard !busy, !running else { return }
+        do {
+            try await generateOne()
+            message = "생성 완료"
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func start() {
+        guard !running, !busy else { return }
+        Task { await loop() }
+    }
+
+    func stop() {
+        stopRequested = true
+        message = busy ? "지금 장이 끝나면 멈춰요" : "멈춰요"
+    }
+
+    private func waitActive() async {
+        while UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func nap(_ seconds: Double) async {
+        let until = Date().addingTimeInterval(seconds)
+        nextAt = until
+        while !stopRequested && Date() < until {
+            try? await Task.sleep(for: .milliseconds(500))
+            if UIApplication.shared.applicationState != .active { await waitActive() }
+        }
+        nextAt = nil
+    }
+
+    private func rnd(_ a: Double, _ b: Double) -> Double { Double.random(in: min(a, b)...max(a, b)) }
+
+    private func loop() async {
+        running = true
+        stopRequested = false
+        loopCount = 0
+        UIApplication.shared.isIdleTimerDisabled = true
+        var why = "완료"
+        var sinceBreak = 0
+        var nextBreak = Int(rnd(Double(settings.breakEveryMin), Double(settings.breakEveryMax)).rounded())
+        var anlas0: Int?
+
+        while !stopRequested {
+            if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
+            await waitActive()
+            batchDone = false
+            do {
+                try await generateOne()
+            } catch {
+                if error is URLError, !stopRequested {
+                    // 네트워크가 잠깐 끊긴 경우 한 번만 다시 시도
+                    await waitActive()
+                    await nap(rnd(8, 15))
+                    if stopRequested { break }
+                    do { try await generateOne() } catch { why = error.localizedDescription; break }
+                } else {
+                    why = error.localizedDescription
+                    break
+                }
+            }
+            loopCount += 1
+            sinceBreak += 1
+            if loopCount == 1 || loopCount % 5 == 0 {
+                let got = try? await NAIClient.anlas(token: store.token.trimmingCharacters(in: .whitespacesAndNewlines))
+                if let a = got {
+                    anlas = a
+                    if let a0 = anlas0 {
+                        if a < a0 { why = "Anlas가 줄었어요 (\(a0) → \(a)) — 멈춤"; break }
+                    } else {
+                        anlas0 = a
+                    }
+                }
+            }
+            if settings.mode == "batch" && batchDone { why = "묶음 완료"; break }
+            if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
+            var wait = rnd(settings.delayMin, settings.delayMax)
+            if sinceBreak >= nextBreak {
+                wait += rnd(settings.breakMin, settings.breakMax)
+                sinceBreak = 0
+                nextBreak = Int(rnd(Double(settings.breakEveryMin), Double(settings.breakEveryMax)).rounded())
+            }
+            await nap(wait)
+        }
+        if stopRequested { why = "정지함" }
+        running = false
+        nextAt = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+        message = "연속 생성 종료: \(why) (\(loopCount)장)"
+    }
+}
