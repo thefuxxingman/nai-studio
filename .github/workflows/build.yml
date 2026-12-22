@@ -6,27 +6,62 @@ on:
     paths: ['Sources/**', 'project.yml', '.github/workflows/build.yml']
 permissions:
   contents: write
+# 새로 푸시하면 이전 빌드(대기 중 포함)는 취소
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15-intel
+    # Intel·Apple Silicon 실행기 두 곳에 동시에 줄을 서서 먼저 잡힌 쪽이 빌드, 늦은 쪽은 건너뜀
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 30
     env:
       BUILD_NO: ${{ github.run_number }}
       VERSION: 0.1.${{ github.run_number }}
       REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Select newest Xcode
+      - name: Already built?
+        id: done
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          X=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          if gh release view "build-$BUILD_NO" --repo "$REPO" >/dev/null 2>&1; then
+            echo "다른 실행기가 이미 빌드했어요"; echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.done.outputs.skip != '1'
+      - name: Select newest Xcode
+        if: steps.done.outputs.skip != '1'
+        run: |
+          X=$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -1)
           echo "using $X"
           sudo xcode-select -s "$X"
           xcodebuild -version
-      - name: Generate Xcode project
+      # brew는 Intel에서 소스 빌드라 5~8분 걸려서, 배포된 바이너리를 받는다
+      - name: Install XcodeGen
+        if: steps.done.outputs.skip != '1'
         run: |
-          brew install xcodegen
+          if curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+             && unzip -q /tmp/xcodegen.zip -d /tmp/xg; then
+            X=$(find /tmp/xg -type f -name xcodegen -perm -u+x | head -1)
+          fi
+          if [ -n "$X" ]; then
+            echo "$(dirname "$X")" >> "$GITHUB_PATH"
+          else
+            brew install xcodegen
+          fi
+      - name: Generate Xcode project
+        if: steps.done.outputs.skip != '1'
+        run: |
+          xcodegen --version
           xcodegen generate
       - name: Build (unsigned)
+        if: steps.done.outputs.skip != '1'
         run: |
           xcodebuild -project NAIStudio.xcodeproj -scheme NAIStudio \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
@@ -36,16 +71,19 @@ jobs:
             build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
       - name: Package IPA
+        if: steps.done.outputs.skip != '1'
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/NAIStudio.app Payload/
           zip -qry NAIStudio.ipa Payload
       - uses: actions/upload-artifact@v4
+        if: steps.done.outputs.skip != '1'
         with:
-          name: NAIStudio-ipa
+          name: NAIStudio-ipa-${{ matrix.runner }}
           path: NAIStudio.ipa
       # SideStore용: 릴리스에 IPA와 소스 정보(source.json)를 올린다
       - name: Make SideStore source
+        if: steps.done.outputs.skip != '1'
         run: |
           SIZE=$(stat -f%z NAIStudio.ipa)
           DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -87,11 +125,14 @@ jobs:
           JSON
           python3 -m json.tool source.json > /dev/null
       - name: Publish release
+        if: steps.done.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-$BUILD_NO" NAIStudio.ipa source.json \
-            --repo "$REPO" --title "$VERSION" --notes "$(git log -1 --pretty=%s)" --latest
+          if ! gh release create "build-$BUILD_NO" NAIStudio.ipa source.json \
+            --repo "$REPO" --title "$VERSION" --notes "$(git log -1 --pretty=%s)" --latest; then
+            echo "다른 실행기가 먼저 올렸어요"; exit 0
+          fi
           # 오래된 빌드(build-*)는 최근 5개만 남기고 정리. checkpoint-* 는 지우지 않는다
           gh release list --repo "$REPO" --limit 100 --json tagName -q '.[].tagName' | grep '^build-' | tail -n +6 | while read t; do
             gh release delete "$t" --repo "$REPO" --yes --cleanup-tag || true
