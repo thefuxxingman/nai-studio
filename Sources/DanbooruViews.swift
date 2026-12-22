@@ -119,7 +119,7 @@ struct CharacterImportView: View {
         List {
             Section {
                 TagDBStatusRow()
-                TextField("작품이나 캐릭터 (예: 리버스 1999, 제멜바이스)", text: $query)
+                TextField("작품이나 캐릭터 (예: 원신, 블루 아카이브)", text: $query)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .onSubmit { search() }
@@ -175,6 +175,7 @@ struct CharacterImportView: View {
             }
         }
         .navigationTitle("캐릭터 가져오기")
+        .keyboardDone()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

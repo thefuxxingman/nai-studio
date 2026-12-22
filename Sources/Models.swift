@@ -1,31 +1,37 @@
 import Foundation
 
-/// 태그가 들어갈 칸
+/// 태그 그룹이 붙는 칸
 enum Target: String, Codable, CaseIterable, Identifiable, Hashable {
-    case main, mainEnd, lead, partner, neg
+    case main, mainEnd, char, neg
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let s = (try? decoder.singleValueContainer().decode(String.self)) ?? "char"
+        // 예전 저장본의 lead/partner(주인공 칸/상대 칸)는 캐릭터 칸으로
+        self = Target(rawValue: s) ?? .char
+    }
+
     var label: String {
         switch self {
         case .main: return "메인"
         case .mainEnd: return "메인 끝 (구도)"
-        case .lead: return "주인공 칸"
-        case .partner: return "상대 칸"
+        case .char: return "캐릭터마다"
         case .neg: return "네거티브"
         }
     }
+
+    var isMain: Bool { self == .main || self == .mainEnd }
 }
 
-/// 캐릭터 칸의 역할. 줄의 태그는 역할에 맞는 칸으로 들어간다
-enum Role: String, Codable, CaseIterable, Identifiable, Hashable {
+/// (예전 버전 호환용) 캐릭터 칸의 역할. 지금은 쓰지 않는다
+enum Role: String, Codable, Hashable {
     case lead, partner, none
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .lead: return "주인공"
-        case .partner: return "상대"
-        case .none: return "역할 없음"
-        }
-    }
+}
+
+/// 태그 그룹 상태가 사는 곳: 메인 쪽 그룹은 레시피에, 캐릭터 쪽 그룹은 캐릭터 칸마다
+enum Scope: Hashable {
+    case main
+    case slot(String)
 }
 
 enum PickMode: String, Codable, CaseIterable, Identifiable, Hashable {
@@ -41,32 +47,44 @@ enum PickMode: String, Codable, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// 칩 하나. tags는 줄의 기본 칸으로, extra는 다른 칸으로 들어간다 (키: Target.rawValue)
+/// 칩 하나. 고르면 tags가 그대로 들어간다 (그 외 숨은 태그 없음)
 struct TagItem: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
     var label: String
+    /// 소제목 (태그 사전 세부 분류 이름, 비면 '내 칩')
     var group: String = ""
     var tags: String = ""
-    var extra: [String: String] = [:]
-    /// 이 중 하나라도 골라져 있어야 보이고 쓰인다 (다른 줄의 항목 id)
-    var needs: [String] = []
 }
 
-/// 질문 하나 = 줄 하나 (예: 구도 각도, 표정)
+extension TagItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        label = c.v(.label, "")
+        group = c.v(.group, "")
+        tags = c.v(.tags, "")
+    }
+
+    /// 소제목 이름 (비어 있으면 '내 칩')
+    var sub: String {
+        let g = group.trimmingCharacters(in: .whitespaces)
+        return g.isEmpty || g == "가져옴" || g == "사전에서 추가" || g == "항목" ? "내 칩" : g
+    }
+}
+
+/// 태그 그룹 (예: 자세, 표정)
 struct Row: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
     var title: String
-    var section: String
+    var section: String = ""
     var target: Target
-    var multi: Bool
+    var multi: Bool = true
     var hint: String = ""
-    /// 이 줄이 켜져 있어야 쓰인다
-    var requires: String? = nil
-    /// (예전 버전 호환용, 쓰지 않음)
-    var danbooru: String = ""
     var items: [TagItem] = []
-    /// 태그 사전 분류 경로 (예: "포즈/구도 > 시점/앵글"). 둘러보기와 자동 분류에 쓴다
+    /// 태그 사전 분류 경로 (예: "포즈/구도 > 포즈"). 둘러보기와 자동 분류에 쓴다
     var paths: [String] = []
+    /// 예전 저장본의 칸 이름 (lead/partner). 데이터 이전에만 쓴다
+    var legacy: String? = nil
 }
 
 extension Row {
@@ -75,13 +93,13 @@ extension Row {
         id = c.v(.id, UUID().uuidString)
         title = c.v(.title, "")
         section = c.v(.section, "")
-        target = c.v(.target, Target.lead)
-        multi = c.v(.multi, false)
+        let t = c.v(.target, "char")
+        target = Target(rawValue: t) ?? .char
+        multi = c.v(.multi, true)
         hint = c.v(.hint, "")
-        requires = c.v(.requires, nil as String?)
-        danbooru = c.v(.danbooru, "")
         items = c.v(.items, [])
         paths = c.v(.paths, [])
+        legacy = c.v(.legacy, nil as String?) ?? (t == "lead" || t == "partner" ? t : nil)
     }
 }
 
@@ -101,13 +119,35 @@ struct CharacterTag: Codable, Identifiable, Hashable {
 struct Slot: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
     var gender: String = "girl"
-    var role: Role = .lead
     var charMode: PickMode = .use
     var charPicks: [String] = []
+    /// 태그 그룹 모드: 이름·그룹 뒤에 붙는 텍스트. Raw 모드: 캐릭터 프롬프트 전체
     var extra: String = ""
     var uc: String = ""
     /// "x,y" (0~1). 비면 AI 선택
     var pos: String = ""
+    /// 이 캐릭터의 태그 그룹 상태 (그룹 id → 상태)
+    var rows: [String: RowState] = [:]
+    /// true면 extra 텍스트를 그대로 보낸다
+    var raw: Bool = false
+    /// (예전 버전 호환용)
+    var role: Role = .none
+}
+
+extension Slot {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        gender = c.v(.gender, "girl")
+        charMode = c.v(.charMode, PickMode.off)
+        charPicks = c.v(.charPicks, [])
+        extra = c.v(.extra, "")
+        uc = c.v(.uc, "")
+        pos = c.v(.pos, "")
+        rows = c.v(.rows, [:])
+        raw = c.v(.raw, false)
+        role = c.v(.role, Role.none)
+    }
 }
 
 struct Wildcard: Codable, Identifiable, Hashable {
@@ -122,7 +162,10 @@ struct Recipe: Codable, Hashable {
     var main: String
     var neg: String
     var slots: [Slot]
+    /// 메인 쪽 태그 그룹 상태
     var rows: [String: RowState]
+    /// true면 메인 텍스트만 그대로 보낸다 (메인 쪽 태그 그룹을 붙이지 않음)
+    var mainRaw: Bool = false
 }
 
 extension Recipe {
@@ -143,6 +186,7 @@ extension Recipe {
         neg = c.v(.neg, "")
         slots = c.v(.slots, [])
         rows = c.v(.rows, [:])
+        mainRaw = c.v(.mainRaw, false)
     }
 }
 

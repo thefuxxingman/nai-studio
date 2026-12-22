@@ -110,30 +110,27 @@ enum ScriptBackup {
         switch s {
         case "main", "m": return .main
         case "neg", "n": return .neg
-        case "2": return .partner
-        default: return .lead
+        default: return .char
         }
     }
 
-    static func item(_ o: [String: Any], defaultTarget: Target) -> TagItem {
+    /// 칩 하나. "@main:" 같은 칸 지정은 무시하고 태그를 전부 칩에 넣는다
+    static func item(_ o: [String: Any]) -> TagItem {
         var it = TagItem(label: o["label"] as? String ?? "", group: "")
         it.id = o["id"] as? String ?? UUID().uuidString
-        var cur = defaultTarget
-        var parts: [Target: [String]] = [:]
         let pattern = try? NSRegularExpression(pattern: #"^\s*@(main|m|neg|n|\d+)\s*:\s*"#, options: .caseInsensitive)
+        var parts: [String] = []
         for raw in (o["text"] as? String ?? "").components(separatedBy: "\n") {
             var line = raw
             let ns = line as NSString
             if let m = pattern?.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
-                cur = target(ns.substring(with: m.range(at: 1)).lowercased())
                 line = ns.substring(from: m.range.location + m.range.length)
             }
             let t = line.trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty { parts[cur, default: []].append(t) }
+            if !t.isEmpty { parts.append(t) }
         }
-        it.tags = (parts[defaultTarget] ?? []).joined(separator: ", ")
-        for (k, v) in parts where k != defaultTarget { it.extra[k.rawValue] = v.joined(separator: ", ") }
-        if it.label.isEmpty { it.label = String(it.tags.prefix(20)) }
+        it.tags = parts.joined(separator: ", ")
+        if it.label.isEmpty { it.label = it.tags }
         return it
     }
 
@@ -146,14 +143,16 @@ enum ScriptBackup {
         }
     }
 
-    static func recipe(_ comp: [String: Any], base: Recipe) -> Recipe {
+    /// targets: 카테고리 id → 원래 칸 ("main", "neg", "1", "2" …)
+    static func recipe(_ comp: [String: Any], base: Recipe, targets: [String: String]) -> Recipe {
         var r = base
         r.main = [comp["head"] as? String ?? "", comp["artist"] as? String ?? "", comp["style"] as? String ?? ""]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ", ")
         r.neg = comp["neg"] as? String ?? ""
-        r.slots = (comp["slots"] as? [[String: Any]] ?? []).enumerated().map { (i, s) -> Slot in
+        r.mainRaw = false
+        r.slots = (comp["slots"] as? [[String: Any]] ?? []).map { s -> Slot in
             let m = s["mode"] as? String
-            var slot = Slot(gender: s["gender"] as? String ?? "", role: i == 0 ? .lead : i == 1 ? .partner : .none)
+            var slot = Slot(gender: s["gender"] as? String ?? "")
             switch m {
             case "fixed":
                 slot.charMode = .use
@@ -175,14 +174,22 @@ enum ScriptBackup {
             let md = mode(o["mode"] as? String)
             var st = RowState(mode: md)
             if md == .use, let item = o["item"] as? String { st.picks = [item] } else { st.picks = o["pool"] as? [String] ?? [] }
-            if st.picks.isEmpty { st.mode = .off }
-            rows["script-" + cid] = st
+            if st.picks.isEmpty { continue }
+            let rid = "script-" + cid
+            let t = targets[cid] ?? "1"
+            if target(t) == .char {
+                // "1" → 캐릭터 1, "2" → 캐릭터 2
+                let si = max(0, (Int(t) ?? 1) - 1)
+                if r.slots.indices.contains(si) { r.slots[si].rows[rid] = st } else if !r.slots.isEmpty { r.slots[0].rows[rid] = st }
+            } else {
+                rows[rid] = st
+            }
         }
         r.rows = rows
         return r
     }
 
-    /// 성공하면 (가져온 줄 수, 캐릭터 수, 프리셋 수)
+    /// 성공하면 (가져온 그룹 수, 캐릭터 수, 프리셋 수)
     static func merge(_ data: Data, into lib: inout Library) throws -> (Int, Int, Int) {
         guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any], o["comp"] != nil else {
             throw AppError("유저스크립트 백업 형식이 아니에요")
@@ -195,13 +202,15 @@ enum ScriptBackup {
             chars += 1
         }
         var rows = 0
+        var targets: [String: String] = [:]
         for c in o["cats"] as? [[String: Any]] ?? [] {
             let cid = c["id"] as? String ?? UUID().uuidString
+            let ts = c["target"] as? String ?? "1"
+            targets[cid] = ts
             let rid = "script-" + cid
             if lib.rows.contains(where: { $0.id == rid }) { continue }
-            let t = target(c["target"] as? String ?? "1")
-            let items = (c["items"] as? [[String: Any]] ?? []).map { item($0, defaultTarget: t) }
-            lib.rows.append(Row(id: rid, title: c["name"] as? String ?? "가져온 그룹", section: "가져온 카테고리", target: t, multi: false, items: items))
+            let items = (c["items"] as? [[String: Any]] ?? []).map { item($0) }
+            lib.rows.append(Row(id: rid, title: c["name"] as? String ?? "가져온 그룹", target: target(ts), multi: false, items: items))
             rows += 1
         }
         for w in o["wild"] as? [[String: Any]] ?? [] {
@@ -211,12 +220,12 @@ enum ScriptBackup {
         }
         var presets = 0
         if let comp = o["comp"] as? [String: Any] {
-            lib.presets.append(Preset(name: "유저스크립트 현재 구성", recipe: recipe(comp, base: lib.recipe)))
+            lib.presets.append(Preset(name: "유저스크립트 현재 구성", recipe: recipe(comp, base: lib.recipe, targets: targets)))
             presets += 1
         }
         for p in o["presets"] as? [[String: Any]] ?? [] {
             if let comp = p["comp"] as? [String: Any] {
-                lib.presets.append(Preset(name: p["name"] as? String ?? "프리셋", recipe: recipe(comp, base: lib.recipe)))
+                lib.presets.append(Preset(name: p["name"] as? String ?? "프리셋", recipe: recipe(comp, base: lib.recipe, targets: targets)))
                 presets += 1
             }
         }

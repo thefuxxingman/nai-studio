@@ -76,6 +76,7 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("보관함")
+            .keyboardDone()
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { exportURL = store.exportFile() }
             .fileImporter(isPresented: $importing, allowedContentTypes: importMode.types) { result in
@@ -190,6 +191,7 @@ struct CharEditor: View {
             } header: { Text("항상 같이 붙일 태그") } footer: { Text("기본 의상을 확실히 잡고 싶을 때 등") }
         }
         .navigationTitle("캐릭터")
+        .keyboardDone()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -248,6 +250,7 @@ struct WildEditor: View {
             }
         }
         .navigationTitle("와일드카드")
+        .keyboardDone()
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -263,21 +266,20 @@ struct RowsManageView: View {
                     NavigationLink { RowSettingsForm(rowID: r.id) } label: {
                         VStack(alignment: .leading) {
                             Text(r.title)
-                            Text("\(r.section) · \(r.target.label) · 칩 \(r.items.count)개").font(.caption).foregroundStyle(.secondary)
+                            Text("\(r.target.label) · 칩 \(r.items.count)개").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
                 .onMove { store.lib.rows.move(fromOffsets: $0, toOffset: $1) }
                 .onDelete { idx in
-                    for i in idx { store.lib.recipe.rows[store.lib.rows[i].id] = nil }
-                    store.lib.rows.remove(atOffsets: idx)
+                    for id in idx.map({ store.lib.rows[$0].id }) { store.deleteRow(id) }
                 }
             } footer: {
                 Text("순서 = 프롬프트 안에서 태그가 놓이는 순서예요. 편집을 눌러 끌어서 바꿔요")
             }
             Section {
                 Button {
-                    store.lib.rows.append(Row(title: "새 태그 그룹", section: "내 그룹", target: .lead, multi: true))
+                    store.lib.rows.append(Row(title: "새 태그 그룹", target: .char, multi: true))
                 } label: { Label("새 태그 그룹 추가", systemImage: "plus") }
                 Button {
                     let have = Set(store.lib.rows.map(\.id))

@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 enum Router {
     enum Place: Hashable {
-        case row(String)        // 태그 그룹
+        case row(String, Int?)  // 태그 그룹 (캐릭터 쪽 그룹이면 캐릭터 칸 번호)
         case mainText           // 메인 프롬프트 텍스트 끝
         case slotText(Int)      // 캐릭터 N 프롬프트 텍스트 끝
         case character(Int)     // 캐릭터 N의 이름으로 (목록에도 추가)
@@ -19,9 +19,19 @@ enum Router {
         var reason: String
     }
 
-    /// 한 분류에 여러 성격이 섞여 있어 사용자가 골라야 하는 경로
-    static let ambiguousPaths: Set<String> = ["행동 > 성적행위"]
-    static let ambiguousRows = ["act", "position", "sexmod", "partial", "exposure"]
+    /// 그룹 → 실제 칸들 (캐릭터 쪽 그룹은 캐릭터마다 하나씩)
+    static func places(_ rowIDs: [String], lib: Library) -> [Place] {
+        var out: [Place] = []
+        for id in rowIDs {
+            guard let r = lib.rows.first(where: { $0.id == id }) else { continue }
+            if r.target == .char {
+                out += lib.recipe.slots.indices.map { Place.row(id, $0) }
+            } else {
+                out.append(.row(id, nil))
+            }
+        }
+        return out
+    }
 
     static func route(_ t: DictTag, lib: Library, db: TagDB) -> Route {
         switch t.category {
@@ -33,55 +43,45 @@ enum Router {
         default:
             break
         }
-        let key = t.name
-        // 1) 이미 칩으로 있는 그룹
-        let chipRows = lib.rows.filter { r in r.items.contains { normTag($0.tags) == key } }.map(\.id)
-        if chipRows.count == 1 { return Route(auto: .row(chipRows[0]), suggested: [], reason: "칩") }
-        if chipRows.count > 1 { return Route(auto: nil, suggested: chipRows.map { .row($0) }, reason: "여러 그룹에 칩이 있어요") }
-        // 2) ~ focus
-        if key.hasSuffix(" focus"), lib.rows.contains(where: { $0.id == "focus" }) {
-            return Route(auto: .row("focus"), suggested: [], reason: "포커스")
-        }
-        // 3) 분류 경로
         let path = db.pathName(t)
-        if ambiguousPaths.contains(path) {
-            let ids = lib.rows.filter { ambiguousRows.contains($0.id) || $0.paths.contains(path) }.map(\.id)
-            var seen = Set<String>()
-            let uniq = ids.filter { seen.insert($0).inserted }
-            return Route(auto: nil, suggested: uniq.map { .row($0) }, reason: path)
+        if Seed.file.mainText.contains(path) {
+            return Route(auto: .mainText, suggested: [], reason: Classifier.leaf(path))
         }
-        if !path.isEmpty {
-            let ids = lib.rows.filter { $0.paths.contains(path) }.map(\.id)
-            if ids.count == 1 { return Route(auto: .row(ids[0]), suggested: [], reason: path) }
-            if ids.count > 1 { return Route(auto: nil, suggested: ids.map { .row($0) }, reason: path) }
+        // 1) 이미 칩으로 있는 그룹 → 2) 사전 분류로 정해진 그룹
+        var ids = lib.rows.filter { r in r.items.contains { Seed.normTags($0.tags) == t.name } }.map(\.id)
+        var reason = "칩"
+        if ids.isEmpty {
+            ids = lib.rows.filter { $0.paths.contains(path) }.map(\.id)
+            reason = path.isEmpty ? "분류 없음" : path
         }
-        return Route(auto: nil, suggested: [], reason: path.isEmpty ? "분류 없음" : path)
+        let ps = places(ids, lib: lib)
+        if ps.count == 1 { return Route(auto: ps[0], suggested: [], reason: reason) }
+        return Route(auto: nil, suggested: ps, reason: ps.isEmpty && !ids.isEmpty ? "캐릭터 칸이 없어요" : reason)
+    }
+
+    static func slotName(_ i: Int, lib: Library, db: TagDB?) -> String {
+        guard lib.recipe.slots.indices.contains(i) else { return "캐릭터 \(i + 1)" }
+        let s = lib.recipe.slots[i]
+        var name: String?
+        if s.raw, let db {
+            name = Classifier.rawSummary(s.extra, lib: lib, db: db).name
+        } else if s.charMode != .off, let id = s.charPicks.first, let c = lib.chars.first(where: { $0.id == id }) {
+            name = c.name.isEmpty ? c.tag : c.name
+        }
+        return name.map { "캐릭터 \(i + 1) (\($0))" } ?? "캐릭터 \(i + 1)"
     }
 
     /// 사람이 읽을 이름
-    static func label(_ p: Place, lib: Library) -> String {
+    static func label(_ p: Place, lib: Library, db: TagDB? = nil) -> String {
         switch p {
-        case .row(let id):
+        case .row(let id, let si):
             guard let r = lib.rows.first(where: { $0.id == id }) else { return id }
-            return "\(r.title) · \(owner(r.target, lib: lib))"
+            if let si { return "\(r.title) · \(slotName(si, lib: lib, db: db))" }
+            return "\(r.title) · \(r.target == .mainEnd ? "메인 끝" : r.target == .neg ? "네거티브" : "메인")"
         case .mainText: return "메인 프롬프트 텍스트"
-        case .slotText(let i): return "캐릭터 \(i + 1) 프롬프트 텍스트"
-        case .character(let i): return "캐릭터 \(i + 1)의 이름으로"
+        case .slotText(let i): return "\(slotName(i, lib: lib, db: db)) 텍스트"
+        case .character(let i): return "\(slotName(i, lib: lib, db: db))의 이름으로"
         case .libraryOnly: return "캐릭터 목록에만 추가"
-        }
-    }
-
-    /// 그룹이 붙는 칸 이름 (예: "캐릭터 1", "메인 끝")
-    static func owner(_ t: Target, lib: Library) -> String {
-        switch t {
-        case .main: return "메인"
-        case .mainEnd: return "메인 끝"
-        case .neg: return "네거티브"
-        case .lead, .partner:
-            let role: Role = t == .lead ? .lead : .partner
-            let idx = lib.recipe.slots.indices.filter { lib.recipe.slots[$0].role == role }
-            if idx.isEmpty { return t == .lead ? "캐릭터 1" : "상대 칸 없음" }
-            return idx.map { "캐릭터 \($0 + 1)" }.joined(separator: "·")
         }
     }
 
@@ -91,12 +91,23 @@ enum Router {
     }
 
     /// 실제로 넣는다. 결과 메시지를 돌려준다
-    static func place(_ t: DictTag, at p: Place, store: Store) -> String {
+    static func place(_ t: DictTag, at p: Place, store: Store, db: TagDB) -> String {
         let text = Danbooru.promptText(t)
         switch p {
-        case .row(let id):
-            store.addTag(t.name, category: t.category, to: id)
-            return "'\(label(p, lib: store.lib))'에 넣었어요"
+        case .row(let id, let si):
+            guard let row = store.lib.rows.first(where: { $0.id == id }) else { return "" }
+            // Raw 모드인 칸은 그룹이 안 붙으니 텍스트 끝에 넣는다
+            if row.target == .char, let si, store.lib.recipe.slots.indices.contains(si), store.lib.recipe.slots[si].raw {
+                store.lib.recipe.slots[si].extra = appendText(store.lib.recipe.slots[si].extra, text)
+                return "\(slotName(si, lib: store.lib, db: db))는 Raw라 텍스트에 넣었어요"
+            }
+            if row.target.isMain && store.lib.recipe.mainRaw {
+                store.lib.recipe.main = appendText(store.lib.recipe.main, text)
+                return "메인이 Raw라 텍스트에 넣었어요"
+            }
+            guard let scope = store.scope(for: row, slot: si) else { return "캐릭터 칸이 없어요" }
+            store.addTag(t.name, category: t.category, sub: Classifier.leaf(db.pathName(t)), to: id, scope)
+            return "'\(label(p, lib: store.lib, db: db))'에 넣었어요"
         case .mainText:
             store.lib.recipe.main = appendText(store.lib.recipe.main, text)
             return "메인 프롬프트에 넣었어요"
@@ -105,8 +116,13 @@ enum Router {
             store.lib.recipe.slots[i].extra = appendText(store.lib.recipe.slots[i].extra, text)
             return "캐릭터 \(i + 1) 프롬프트에 넣었어요"
         case .character(let i):
-            let id = ensureCharacter(t, store: store)
             guard store.lib.recipe.slots.indices.contains(i) else { return "" }
+            if store.lib.recipe.slots[i].raw {
+                store.lib.recipe.slots[i].extra = appendText(store.lib.recipe.slots[i].extra, text)
+                _ = ensureCharacter(t, store: store)
+                return "캐릭터 \(i + 1)는 Raw라 텍스트에 넣었어요"
+            }
+            let id = ensureCharacter(t, store: store)
             store.lib.recipe.slots[i].charPicks = [id]
             store.lib.recipe.slots[i].charMode = .use
             return "캐릭터 \(i + 1)을(를) \(t.firstAlias.isEmpty ? t.name : t.firstAlias)(으)로 정했어요"

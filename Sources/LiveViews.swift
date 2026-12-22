@@ -6,6 +6,7 @@ struct LiveCard: View {
     @Environment(Gallery.self) private var gallery
     @Environment(Store.self) private var store
     @State private var img: UIImage?
+    @State private var saving = false
 
     private var currentID: String? {
         if let id = gen.lastID, gallery.record(id) != nil { return id }
@@ -48,6 +49,19 @@ struct LiveCard: View {
                     Text(liveStatus).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                if let id = currentID, let rec = gallery.record(id) {
+                    Button { save(id) } label: {
+                        if saving {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label(rec.saved ? "저장됨" : "앨범에 저장", systemImage: rec.saved ? "checkmark" : "square.and.arrow.down")
+                                .font(.caption)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(saving || gen.busy && id != gen.lastID)
+                }
                 if let s = store.lib.settings.fixedSeed {
                     Button {
                         store.lib.settings.fixedSeed = nil
@@ -68,6 +82,20 @@ struct LiveCard: View {
         }
     }
 
+    private func save(_ id: String) {
+        saving = true
+        Task {
+            do {
+                // 여기서 저장할 때는 바로 지우지 않는다 (카드에서 이미지가 사라지지 않게). 정리는 갤러리 보관 개수대로
+                let n = try await gallery.saveToPhotos([id], autoDelete: false)
+                gen.message = n > 0 ? "앨범에 저장했어요" : "저장할 이미지가 없어요"
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            saving = false
+        }
+    }
+
     private var liveStatus: String {
         if gen.running {
             var s = "연속 \(gen.loopCount)/\(store.lib.settings.total)"
@@ -75,7 +103,7 @@ struct LiveCard: View {
             return s
         }
         if let id = currentID, let r = gallery.record(id) {
-            return r.date.formatted(date: .abbreviated, time: .shortened) + " · 탭하면 크게 보기"
+            return r.date.formatted(date: .abbreviated, time: .shortened)
         }
         return ""
     }
@@ -169,7 +197,7 @@ struct ImportSheet: View {
                 Section {
                     Toggle("태그 그룹으로 자동 분류", isOn: $o.classify)
                 } footer: {
-                    Text("켜면 맞는 태그는 태그 그룹 칩으로 옮기고, 나머지는 원래 순서대로 텍스트에 남겨요. 끄면 텍스트 그대로 넣어요")
+                    Text("켜면 태그를 하나씩 맞는 태그 그룹 칩으로 옮기고, 맞는 곳이 없는 태그는 원래 순서대로 텍스트에 남겨요. 옮긴 뒤 원본과 태그가 하나라도 다르면 그 칸은 원문 그대로 둬요. 끄면 Raw로 원문 그대로 넣어요")
                 }
             }
             .navigationTitle("프롬프트 가져오기")
@@ -189,9 +217,9 @@ struct ImportSheet: View {
         Task {
             if o.classify { await db.load() }
             var lib = store.lib
-            let rep = Classifier.apply(prompt, o, to: &lib, db: db)
+            let rep = Classifier.apply(prompt, o, to: &lib, db: db.ready ? db : nil)
             store.lib = lib
-            gen.message = "가져왔어요 · " + (o.classify ? rep.text : "텍스트 그대로")
+            gen.message = "가져왔어요 · " + (o.classify ? rep.text : "Raw 원문 그대로")
             working = false
             dismiss()
         }
@@ -246,6 +274,7 @@ struct GlobalTagSearch: View {
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "예: 후배위, from above")
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: query) { run() }
             .onChange(of: category) { run() }
             .onChange(of: db.status) { run() }
@@ -256,7 +285,7 @@ struct GlobalTagSearch: View {
             .confirmationDialog("어디에 넣을까요?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible, presenting: pending) { t in
                 let r = Router.route(t, lib: store.lib, db: db)
                 ForEach(r.suggested, id: \.self) { p in
-                    Button(Router.label(p, lib: store.lib)) { put(t, p) }
+                    Button(Router.label(p, lib: store.lib, db: db)) { put(t, p) }
                 }
                 if t.category != 4 {
                     Button("다른 태그 그룹 고르기…") { picking = t }
@@ -276,9 +305,9 @@ struct GlobalTagSearch: View {
     }
 
     private func destText(_ r: Router.Route) -> String {
-        if let a = r.auto { return Router.label(a, lib: store.lib) }
+        if let a = r.auto { return Router.label(a, lib: store.lib, db: db) }
         if r.suggested.isEmpty { return "그룹 고르기 (\(r.reason))" }
-        let names = r.suggested.prefix(3).map { Router.label($0, lib: store.lib) }
+        let names = r.suggested.prefix(3).map { Router.label($0, lib: store.lib, db: db) }
         return "고르기: " + names.joined(separator: " / ") + (r.suggested.count > 3 ? " …" : "")
     }
 
@@ -293,7 +322,7 @@ struct GlobalTagSearch: View {
     }
 
     private func put(_ t: DictTag, _ p: Router.Place) {
-        let m = Router.place(t, at: p, store: store)
+        let m = Router.place(t, at: p, store: store, db: db)
         done[t.name] = m
         gen.message = m
     }
@@ -304,23 +333,26 @@ struct PlacePicker: View {
     let tag: DictTag
     let onPick: (Router.Place) -> Void
     @Environment(Store.self) private var store
+    @Environment(TagDB.self) private var db
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                let mainRows = store.lib.rows.filter { $0.target == .main || $0.target == .mainEnd || $0.target == .neg }
-                let charRows = store.lib.rows.filter { $0.target == .lead || $0.target == .partner }
+                let mainRows = store.lib.rows.filter { $0.target != .char }
+                let charRows = store.lib.rows.filter { $0.target == .char }
                 Section("메인 쪽 태그 그룹") {
-                    ForEach(mainRows) { r in pickRow(r) }
+                    ForEach(mainRows) { r in pickRow(r, nil) }
                 }
-                Section("캐릭터 쪽 태그 그룹") {
-                    ForEach(charRows) { r in pickRow(r) }
+                ForEach(store.lib.recipe.slots.indices, id: \.self) { i in
+                    Section(Router.slotName(i, lib: store.lib, db: db)) {
+                        ForEach(charRows) { r in pickRow(r, i) }
+                    }
                 }
                 Section("텍스트에 그대로") {
                     Button("메인 프롬프트 텍스트") { pick(.mainText) }
                     ForEach(store.lib.recipe.slots.indices, id: \.self) { i in
-                        Button("캐릭터 \(i + 1) 프롬프트 텍스트") { pick(.slotText(i)) }
+                        Button("\(Router.slotName(i, lib: store.lib, db: db)) 텍스트") { pick(.slotText(i)) }
                     }
                 }
             }
@@ -330,12 +362,12 @@ struct PlacePicker: View {
         }
     }
 
-    private func pickRow(_ r: Row) -> some View {
-        Button { pick(.row(r.id)) } label: {
+    private func pickRow(_ r: Row, _ slot: Int?) -> some View {
+        Button { pick(.row(r.id, slot)) } label: {
             HStack {
                 Text(r.title).foregroundStyle(Color.primary)
                 Spacer()
-                Text("\(r.section) · \(Router.owner(r.target, lib: store.lib))").font(.caption).foregroundStyle(.secondary)
+                Text(r.hint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
     }

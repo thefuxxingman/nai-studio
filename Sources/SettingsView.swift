@@ -107,6 +107,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("설정")
+            .keyboardDone()
             .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("캐릭터·태그 그룹·와일드카드·프리셋·설정을 처음 상태로 돌릴까요?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("초기화", role: .destructive) {

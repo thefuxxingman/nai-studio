@@ -1,77 +1,156 @@
 {
  "rows": [
   {
-   "id": "place",
-   "title": "장소",
-   "section": "장면",
+   "id": "scene",
+   "title": "장면",
+   "section": "",
    "target": "main",
-   "multi": false,
-   "hint": "",
-   "danbooru": "",
+   "multi": true,
+   "hint": "장소 · 조명 · 날씨",
    "items": [
     {
-     "id": "place.indoors",
+     "id": "scene.indoors, simple background, love hotel",
+     "label": "러브호텔",
+     "group": "장소",
+     "tags": "indoors, simple background, love hotel"
+    },
+    {
+     "id": "scene.indoors, bedroom, bed",
+     "label": "침실",
+     "group": "장소",
+     "tags": "indoors, bedroom, bed"
+    },
+    {
+     "id": "scene.indoors, classroom",
+     "label": "교실",
+     "group": "장소",
+     "tags": "indoors, classroom"
+    },
+    {
+     "id": "scene.indoors, office",
+     "label": "사무실",
+     "group": "장소",
+     "tags": "indoors, office"
+    },
+    {
+     "id": "scene.indoors, bathroom, steam",
+     "label": "욕실",
+     "group": "장소",
+     "tags": "indoors, bathroom, steam"
+    },
+    {
+     "id": "scene.outdoors, onsen, steam",
+     "label": "온천",
+     "group": "장소",
+     "tags": "outdoors, onsen, steam"
+    },
+    {
+     "id": "scene.outdoors, beach",
+     "label": "해변",
+     "group": "장소",
+     "tags": "outdoors, beach"
+    },
+    {
+     "id": "scene.outdoors, alley, night",
+     "label": "밤 골목",
+     "group": "장소",
+     "tags": "outdoors, alley, night"
+    },
+    {
+     "id": "scene.indoors",
      "label": "indoors",
-     "group": "",
-     "tags": "indoors",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "indoors"
     },
     {
-     "id": "place.outdoors",
+     "id": "scene.outdoors",
      "label": "outdoors",
-     "group": "",
-     "tags": "outdoors",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "outdoors"
     },
     {
-     "id": "place.bedroom",
+     "id": "scene.bedroom",
      "label": "bedroom",
-     "group": "",
-     "tags": "bedroom",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "bedroom"
     },
     {
-     "id": "place.classroom",
+     "id": "scene.classroom",
      "label": "classroom",
-     "group": "",
-     "tags": "classroom",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "classroom"
     },
     {
-     "id": "place.city",
+     "id": "scene.city",
      "label": "city",
-     "group": "",
-     "tags": "city",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "city"
     },
     {
-     "id": "place.beach",
+     "id": "scene.beach",
      "label": "beach",
-     "group": "",
-     "tags": "beach",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "beach"
     },
     {
-     "id": "place.forest",
+     "id": "scene.forest",
      "label": "forest",
-     "group": "",
-     "tags": "forest",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "forest"
     },
     {
-     "id": "place.simple background",
+     "id": "scene.simple background",
      "label": "simple background",
-     "group": "",
-     "tags": "simple background",
-     "extra": {},
-     "needs": []
+     "group": "장소",
+     "tags": "simple background"
+    },
+    {
+     "id": "scene.dark, grey theme, dim lighting, muted colors, desaturated colors",
+     "label": "어두운 회색톤",
+     "group": "조명·분위기",
+     "tags": "dark, grey theme, dim lighting, muted colors, desaturated colors"
+    },
+    {
+     "id": "scene.backlighting",
+     "label": "역광",
+     "group": "조명·분위기",
+     "tags": "backlighting"
+    },
+    {
+     "id": "scene.warm lighting",
+     "label": "따뜻한 조명",
+     "group": "조명·분위기",
+     "tags": "warm lighting"
+    },
+    {
+     "id": "scene.neon lights",
+     "label": "네온",
+     "group": "조명·분위기",
+     "tags": "neon lights"
+    },
+    {
+     "id": "scene.sunlight",
+     "label": "햇빛",
+     "group": "조명·분위기",
+     "tags": "sunlight"
+    },
+    {
+     "id": "scene.night",
+     "label": "밤",
+     "group": "조명·분위기",
+     "tags": "night"
+    },
+    {
+     "id": "scene.rain",
+     "label": "rain",
+     "group": "조명·분위기",
+     "tags": "rain"
+    },
+    {
+     "id": "scene.dim lighting",
+     "label": "dim lighting",
+     "group": "조명·분위기",
+     "tags": "dim lighting"
     }
    ],
    "paths": [
@@ -80,81 +159,19 @@
     "배경/장소 > 도시",
     "배경/장소 > 자연",
     "배경/장소 > 판타지",
-    "배경/장소 > 배경 디테일"
-   ]
-  },
-  {
-   "id": "light",
-   "title": "조명·날씨",
-   "section": "장면",
-   "target": "main",
-   "multi": true,
-   "hint": "",
-   "danbooru": "",
-   "items": [
-    {
-     "id": "light.backlighting",
-     "label": "backlighting",
-     "group": "",
-     "tags": "backlighting",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "light.sunlight",
-     "label": "sunlight",
-     "group": "",
-     "tags": "sunlight",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "light.night",
-     "label": "night",
-     "group": "",
-     "tags": "night",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "light.rain",
-     "label": "rain",
-     "group": "",
-     "tags": "rain",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "light.warm lighting",
-     "label": "warm lighting",
-     "group": "",
-     "tags": "warm lighting",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "light.dim lighting",
-     "label": "dim lighting",
-     "group": "",
-     "tags": "dim lighting",
-     "extra": {},
-     "needs": []
-    }
-   ],
-   "paths": [
+    "배경/장소 > 배경 디테일",
     "효과/연출 > 조명",
     "효과/연출 > 날씨",
     "색상/패턴 > 테마"
    ]
   },
   {
-   "id": "artstyle",
+   "id": "style",
    "title": "화풍·효과",
-   "section": "장면",
+   "section": "",
    "target": "main",
    "multi": true,
-   "hint": "",
-   "danbooru": "",
+   "hint": "그림체 · 화면 효과 · 말풍선",
    "items": [],
    "paths": [
     "메타 > 장르",
@@ -163,203 +180,279 @@
     "메타 > 기념_일러스트",
     "메타 > 화질/해상도",
     "메타 > 정보_요청",
+    "효과/연출 > 배경효과",
     "효과/연출 > 텍스트/말풍선",
     "효과/연출 > 그림체_패러디",
     "효과/연출 > 사진_연출",
     "효과/연출 > 검열_표현",
-    "효과/연출 > 특수능력",
     "효과/연출 > 진행_단계",
     "효과/연출 > 잔혹_연출",
     "효과/연출 > 의료_연출",
-    "효과/연출 > 최면_연출",
-    "효과/연출 > 단면도",
-    "인물 > 인원수"
+    "효과/연출 > 특수능력"
    ]
   },
   {
-   "id": "angle",
-   "title": "각도",
-   "section": "구도",
+   "id": "comp",
+   "title": "구도",
+   "section": "",
    "target": "mainEnd",
-   "multi": false,
-   "hint": "카메라가 어디서 보나 · 메인 맨 끝에 붙어요",
-   "danbooru": "",
+   "multi": true,
+   "hint": "각도 · 범위 · 포커스 · 메인 맨 끝에 붙어요",
    "items": [
     {
-     "id": "angle.from above",
+     "id": "comp.from above",
      "label": "from above",
-     "group": "",
-     "tags": "from above",
-     "extra": {},
-     "needs": []
+     "group": "각도",
+     "tags": "from above"
     },
     {
-     "id": "angle.from below",
+     "id": "comp.from below",
      "label": "from below",
-     "group": "",
-     "tags": "from below",
-     "extra": {},
-     "needs": []
+     "group": "각도",
+     "tags": "from below"
     },
     {
-     "id": "angle.from side",
+     "id": "comp.from side",
      "label": "from side",
-     "group": "",
-     "tags": "from side",
-     "extra": {},
-     "needs": []
+     "group": "각도",
+     "tags": "from side"
     },
     {
-     "id": "angle.from behind",
+     "id": "comp.from behind",
      "label": "from behind",
-     "group": "",
-     "tags": "from behind",
-     "extra": {},
-     "needs": []
+     "group": "각도",
+     "tags": "from behind"
     },
     {
-     "id": "angle.straight-on",
+     "id": "comp.straight-on",
      "label": "straight-on",
-     "group": "",
-     "tags": "straight-on",
-     "extra": {},
-     "needs": []
+     "group": "각도",
+     "tags": "straight-on"
     },
     {
-     "id": "angle.pov",
+     "id": "comp.high up",
+     "label": "high up",
+     "group": "각도",
+     "tags": "high up"
+    },
+    {
+     "id": "comp.pov",
      "label": "pov",
-     "group": "",
-     "tags": "pov",
-     "extra": {},
-     "needs": []
-    }
-   ],
-   "paths": [
-    "포즈/구도 > 시점/앵글"
-   ]
-  },
-  {
-   "id": "framing",
-   "title": "범위",
-   "section": "구도",
-   "target": "mainEnd",
-   "multi": false,
-   "hint": "몸이 화면에 얼마나 담기나",
-   "danbooru": "",
-   "items": [
+     "group": "각도",
+     "tags": "pov"
+    },
     {
-     "id": "framing.close-up",
+     "id": "comp.close-up",
      "label": "close-up",
-     "group": "",
-     "tags": "close-up",
-     "extra": {},
-     "needs": []
+     "group": "범위",
+     "tags": "close-up"
     },
     {
-     "id": "framing.portrait",
+     "id": "comp.portrait",
      "label": "portrait",
-     "group": "",
-     "tags": "portrait",
-     "extra": {},
-     "needs": []
+     "group": "범위",
+     "tags": "portrait"
     },
     {
-     "id": "framing.upper body",
+     "id": "comp.upper body",
      "label": "upper body",
-     "group": "",
-     "tags": "upper body",
-     "extra": {},
-     "needs": []
+     "group": "범위",
+     "tags": "upper body"
     },
     {
-     "id": "framing.cowboy shot",
+     "id": "comp.cowboy shot",
      "label": "cowboy shot",
-     "group": "",
-     "tags": "cowboy shot",
-     "extra": {},
-     "needs": []
+     "group": "범위",
+     "tags": "cowboy shot"
     },
     {
-     "id": "framing.full body",
+     "id": "comp.full body",
      "label": "full body",
-     "group": "",
-     "tags": "full body",
-     "extra": {},
-     "needs": []
+     "group": "범위",
+     "tags": "full body"
     },
     {
-     "id": "framing.wide shot",
+     "id": "comp.lower body",
+     "label": "lower body",
+     "group": "범위",
+     "tags": "lower body"
+    },
+    {
+     "id": "comp.wide shot",
      "label": "wide shot",
-     "group": "",
-     "tags": "wide shot",
-     "extra": {},
-     "needs": []
+     "group": "범위",
+     "tags": "wide shot"
+    },
+    {
+     "id": "comp.dutch angle",
+     "label": "dutch angle",
+     "group": "연출",
+     "tags": "dutch angle"
+    },
+    {
+     "id": "comp.fisheye",
+     "label": "fisheye",
+     "group": "연출",
+     "tags": "fisheye"
+    },
+    {
+     "id": "comp.foreshortening",
+     "label": "foreshortening",
+     "group": "연출",
+     "tags": "foreshortening"
+    },
+    {
+     "id": "comp.depth of field",
+     "label": "depth of field",
+     "group": "연출",
+     "tags": "depth of field"
+    },
+    {
+     "id": "comp.motion blur",
+     "label": "motion blur",
+     "group": "연출",
+     "tags": "motion blur"
+    },
+    {
+     "id": "comp.fixed-point camera",
+     "label": "fixed-point camera",
+     "group": "연출",
+     "tags": "fixed-point camera"
+    },
+    {
+     "id": "comp.ass focus",
+     "label": "ass focus",
+     "group": "포커스",
+     "tags": "ass focus"
+    },
+    {
+     "id": "comp.foot focus",
+     "label": "foot focus",
+     "group": "포커스",
+     "tags": "foot focus"
+    },
+    {
+     "id": "comp.breast focus",
+     "label": "breast focus",
+     "group": "포커스",
+     "tags": "breast focus"
+    },
+    {
+     "id": "comp.eye focus",
+     "label": "eye focus",
+     "group": "포커스",
+     "tags": "eye focus"
+    },
+    {
+     "id": "comp.hand focus",
+     "label": "hand focus",
+     "group": "포커스",
+     "tags": "hand focus"
+    },
+    {
+     "id": "comp.thigh focus",
+     "label": "thigh focus",
+     "group": "포커스",
+     "tags": "thigh focus"
+    },
+    {
+     "id": "comp.solo focus",
+     "label": "solo focus",
+     "group": "포커스",
+     "tags": "solo focus"
     }
    ],
    "paths": [
-    "포즈/구도 > 프레이밍"
+    "포즈/구도 > 시점/앵글",
+    "포즈/구도 > 프레이밍",
+    "메타 > 구도기법"
    ]
   },
   {
-   "id": "effect",
-   "title": "연출",
-   "section": "구도",
-   "target": "mainEnd",
+   "id": "looks",
+   "title": "외모",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "화면을 기울이거나 왜곡하는 효과",
-   "danbooru": "",
+   "hint": "머리 · 얼굴 · 몸 · 비워두면 캐릭터 기본값",
    "items": [
     {
-     "id": "effect.dutch angle",
-     "label": "dutch angle",
-     "group": "",
-     "tags": "dutch angle",
-     "extra": {},
-     "needs": []
+     "id": "looks.thighs",
+     "label": "thighs",
+     "group": "신체",
+     "tags": "thighs"
     },
     {
-     "id": "effect.fisheye",
-     "label": "fisheye",
-     "group": "",
-     "tags": "fisheye",
-     "extra": {},
-     "needs": []
+     "id": "looks.thick thighs",
+     "label": "thick thighs",
+     "group": "신체",
+     "tags": "thick thighs"
     },
     {
-     "id": "effect.foreshortening",
-     "label": "foreshortening",
-     "group": "",
-     "tags": "foreshortening",
-     "extra": {},
-     "needs": []
+     "id": "looks.wide hips",
+     "label": "wide hips",
+     "group": "신체",
+     "tags": "wide hips"
     },
     {
-     "id": "effect.depth of field",
-     "label": "depth of field",
-     "group": "",
-     "tags": "depth of field",
-     "extra": {},
-     "needs": []
+     "id": "looks.skindentation",
+     "label": "skindentation",
+     "group": "신체",
+     "tags": "skindentation"
+    },
+    {
+     "id": "looks.shiny skin",
+     "label": "shiny skin",
+     "group": "신체",
+     "tags": "shiny skin"
+    },
+    {
+     "id": "looks.sweat",
+     "label": "sweat",
+     "group": "땀·액체",
+     "tags": "sweat"
+    },
+    {
+     "id": "looks.very sweaty",
+     "label": "very sweaty",
+     "group": "땀·액체",
+     "tags": "very sweaty"
+    },
+    {
+     "id": "looks.steam",
+     "label": "steam",
+     "group": "땀·액체",
+     "tags": "steam"
+    },
+    {
+     "id": "looks.saliva",
+     "label": "saliva",
+     "group": "땀·액체",
+     "tags": "saliva"
+    },
+    {
+     "id": "looks.pussy juice",
+     "label": "pussy juice",
+     "group": "땀·액체",
+     "tags": "pussy juice"
     }
    ],
    "paths": [
-    "메타 > 구도기법",
-    "효과/연출 > 배경효과"
-   ]
-  },
-  {
-   "id": "traits",
-   "title": "인물 특성",
-   "section": "인물",
-   "target": "lead",
-   "multi": true,
-   "hint": "",
-   "danbooru": "",
-   "items": [],
-   "paths": [
+    "머리카락 > 헤어스타일",
+    "머리카락 > 머리 색상",
+    "머리카락 > 머리 길이",
+    "머리카락 > 특수효과",
+    "얼굴/눈 > 얼굴 특징",
+    "얼굴/눈 > 눈 형태",
+    "얼굴/눈 > 눈 색상",
+    "신체 > 신체 부위",
+    "신체 > 피부",
+    "신체 > 체형",
+    "신체 > 신체 개조",
+    "동물/생물 > 동물 부위",
+    "효과/연출 > 특수_상태",
     "인물 > 종족/비인간",
     "인물 > 인물 관계",
-    "인물 > 패션_스타일",
     "인물 > 인물_특성",
     "인물 > 연령_변화",
     "인물 > 성별",
@@ -381,92 +474,144 @@
    ]
   },
   {
-   "id": "hair",
-   "title": "머리카락",
-   "section": "외모",
-   "target": "lead",
-   "multi": true,
-   "hint": "비워두면 캐릭터 기본값",
-   "danbooru": "",
-   "items": [],
-   "paths": [
-    "머리카락 > 헤어스타일",
-    "머리카락 > 머리 색상",
-    "머리카락 > 머리 길이",
-    "머리카락 > 특수효과"
-   ]
-  },
-  {
-   "id": "face",
-   "title": "얼굴·눈",
-   "section": "외모",
-   "target": "lead",
-   "multi": true,
-   "hint": "비워두면 캐릭터 기본값",
-   "danbooru": "",
-   "items": [],
-   "paths": [
-    "얼굴/눈 > 얼굴 특징",
-    "얼굴/눈 > 눈 형태",
-    "얼굴/눈 > 눈 색상"
-   ]
-  },
-  {
    "id": "outfit",
    "title": "옷차림",
-   "section": "옷",
-   "target": "lead",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "비워두면 캐릭터 기본 의상",
-   "danbooru": "",
+   "hint": "옷 · 양말·신발 · 액세서리 · 비워두면 캐릭터 기본 의상",
    "items": [
     {
      "id": "outfit.school uniform",
-     "label": "school uniform",
-     "group": "",
-     "tags": "school uniform",
-     "extra": {},
-     "needs": []
+     "label": "교복",
+     "group": "의상",
+     "tags": "school uniform"
     },
     {
      "id": "outfit.serafuku",
-     "label": "serafuku",
-     "group": "",
-     "tags": "serafuku",
-     "extra": {},
-     "needs": []
+     "label": "세일러복",
+     "group": "의상",
+     "tags": "serafuku"
+    },
+    {
+     "id": "outfit.white shirt, pleated skirt",
+     "label": "셔츠 + 치마",
+     "group": "의상",
+     "tags": "white shirt, pleated skirt"
+    },
+    {
+     "id": "outfit.maid",
+     "label": "메이드복",
+     "group": "의상",
+     "tags": "maid"
+    },
+    {
+     "id": "outfit.playboy bunny",
+     "label": "바니슈트",
+     "group": "의상",
+     "tags": "playboy bunny"
+    },
+    {
+     "id": "outfit.one-piece swimsuit",
+     "label": "수영복",
+     "group": "의상",
+     "tags": "one-piece swimsuit"
+    },
+    {
+     "id": "outfit.bikini",
+     "label": "비키니",
+     "group": "의상",
+     "tags": "bikini"
+    },
+    {
+     "id": "outfit.office lady, pencil skirt",
+     "label": "정장",
+     "group": "의상",
+     "tags": "office lady, pencil skirt"
+    },
+    {
+     "id": "outfit.pajamas",
+     "label": "잠옷",
+     "group": "의상",
+     "tags": "pajamas"
+    },
+    {
+     "id": "outfit.lingerie",
+     "label": "란제리",
+     "group": "의상",
+     "tags": "lingerie"
     },
     {
      "id": "outfit.dress",
      "label": "dress",
-     "group": "",
-     "tags": "dress",
-     "extra": {},
-     "needs": []
+     "group": "의상",
+     "tags": "dress"
     },
     {
      "id": "outfit.hoodie",
      "label": "hoodie",
-     "group": "",
-     "tags": "hoodie",
-     "extra": {},
-     "needs": []
+     "group": "의상",
+     "tags": "hoodie"
     },
     {
-     "id": "outfit.maid",
-     "label": "maid",
-     "group": "",
-     "tags": "maid",
-     "extra": {},
-     "needs": []
+     "id": "outfit.bare legs",
+     "label": "맨다리",
+     "group": "다리",
+     "tags": "bare legs"
     },
     {
-     "id": "outfit.bikini",
-     "label": "bikini",
-     "group": "",
-     "tags": "bikini",
-     "extra": {},
-     "needs": []
+     "id": "outfit.pantyhose",
+     "label": "팬티스타킹",
+     "group": "다리",
+     "tags": "pantyhose"
+    },
+    {
+     "id": "outfit.black pantyhose",
+     "label": "검은 팬티스타킹",
+     "group": "다리",
+     "tags": "black pantyhose"
+    },
+    {
+     "id": "outfit.white pantyhose",
+     "label": "흰 팬티스타킹",
+     "group": "다리",
+     "tags": "white pantyhose"
+    },
+    {
+     "id": "outfit.thighhighs",
+     "label": "니삭스",
+     "group": "다리",
+     "tags": "thighhighs"
+    },
+    {
+     "id": "outfit.black thighhighs",
+     "label": "검은 니삭스",
+     "group": "다리",
+     "tags": "black thighhighs"
+    },
+    {
+     "id": "outfit.white thighhighs",
+     "label": "흰 니삭스",
+     "group": "다리",
+     "tags": "white thighhighs"
+    },
+    {
+     "id": "outfit.kneehighs",
+     "label": "무릎 양말",
+     "group": "다리",
+     "tags": "kneehighs"
+    },
+    {
+     "id": "outfit.socks",
+     "label": "양말",
+     "group": "다리",
+     "tags": "socks"
+    },
+    {
+     "id": "outfit.barefoot",
+     "label": "맨발",
+     "group": "다리",
+     "tags": "barefoot"
     }
    ],
    "paths": [
@@ -480,91 +625,11 @@
     "의상 > 전통의상",
     "의상 > 군복/전투복",
     "의상 > 의상 디테일",
+    "인물 > 패션_스타일",
     "색상/패턴 > 패턴/무늬",
-    "색상/패턴 > 색상"
-   ]
-  },
-  {
-   "id": "legwear",
-   "title": "다리",
-   "section": "옷",
-   "target": "lead",
-   "multi": false,
-   "hint": "",
-   "danbooru": "",
-   "items": [
-    {
-     "id": "legwear.bare legs",
-     "label": "bare legs",
-     "group": "",
-     "tags": "bare legs",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "legwear.pantyhose",
-     "label": "pantyhose",
-     "group": "",
-     "tags": "pantyhose",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "legwear.black pantyhose",
-     "label": "black pantyhose",
-     "group": "",
-     "tags": "black pantyhose",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "legwear.thighhighs",
-     "label": "thighhighs",
-     "group": "",
-     "tags": "thighhighs",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "legwear.kneehighs",
-     "label": "kneehighs",
-     "group": "",
-     "tags": "kneehighs",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "legwear.socks",
-     "label": "socks",
-     "group": "",
-     "tags": "socks",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "legwear.barefoot",
-     "label": "barefoot",
-     "group": "",
-     "tags": "barefoot",
-     "extra": {},
-     "needs": []
-    }
-   ],
-   "paths": [
+    "색상/패턴 > 색상",
     "액세서리 > 양말/스타킹",
-    "액세서리 > 신발"
-   ]
-  },
-  {
-   "id": "accessory",
-   "title": "액세서리",
-   "section": "옷",
-   "target": "lead",
-   "multi": true,
-   "hint": "",
-   "danbooru": "",
-   "items": [],
-   "paths": [
+    "액세서리 > 신발",
     "액세서리 > 장식 요소",
     "액세서리 > 머리장식",
     "액세서리 > 모자",
@@ -576,200 +641,363 @@
    ]
   },
   {
-   "id": "expression",
+   "id": "expr",
    "title": "표정",
-   "section": "표정·자세",
-   "target": "lead",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "",
-   "danbooru": "",
+   "hint": "표정 · 감정 · 시선",
    "items": [
     {
-     "id": "expression.smile",
-     "label": "smile",
-     "group": "",
-     "tags": "smile",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "expression.blush",
+     "id": "expr.blush",
      "label": "blush",
-     "group": "",
-     "tags": "blush",
-     "extra": {},
-     "needs": []
+     "group": "표정",
+     "tags": "blush"
     },
     {
-     "id": "expression.open mouth",
+     "id": "expr.smile",
+     "label": "smile",
+     "group": "표정",
+     "tags": "smile"
+    },
+    {
+     "id": "expr.embarrassed",
+     "label": "embarrassed",
+     "group": "표정",
+     "tags": "embarrassed"
+    },
+    {
+     "id": "expr.open mouth",
      "label": "open mouth",
-     "group": "",
-     "tags": "open mouth",
-     "extra": {},
-     "needs": []
+     "group": "표정",
+     "tags": "open mouth"
     },
     {
-     "id": "expression.closed mouth",
-     "label": "closed mouth",
-     "group": "",
-     "tags": "closed mouth",
-     "extra": {},
-     "needs": []
+     "id": "expr.half-closed eyes",
+     "label": "half-closed eyes",
+     "group": "표정",
+     "tags": "half-closed eyes"
     },
     {
-     "id": "expression.expressionless",
-     "label": "expressionless",
-     "group": "",
-     "tags": "expressionless",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "expression.crying",
+     "id": "expr.crying",
      "label": "crying",
-     "group": "",
-     "tags": "crying",
-     "extra": {},
-     "needs": []
+     "group": "표정",
+     "tags": "crying"
+    },
+    {
+     "id": "expr.tears",
+     "label": "tears",
+     "group": "표정",
+     "tags": "tears"
+    },
+    {
+     "id": "expr.pout",
+     "label": "pout",
+     "group": "표정",
+     "tags": "pout"
+    },
+    {
+     "id": "expr.frown",
+     "label": "frown",
+     "group": "표정",
+     "tags": "frown"
+    },
+    {
+     "id": "expr.tongue out",
+     "label": "tongue out",
+     "group": "표정",
+     "tags": "tongue out"
+    },
+    {
+     "id": "expr.ahegao",
+     "label": "ahegao",
+     "group": "표정",
+     "tags": "ahegao"
+    },
+    {
+     "id": "expr.rolling eyes",
+     "label": "rolling eyes",
+     "group": "표정",
+     "tags": "rolling eyes"
+    },
+    {
+     "id": "expr.nose blush",
+     "label": "nose blush",
+     "group": "표정",
+     "tags": "nose blush"
+    },
+    {
+     "id": "expr.seductive smile",
+     "label": "seductive smile",
+     "group": "표정",
+     "tags": "seductive smile"
+    },
+    {
+     "id": "expr.expressionless",
+     "label": "expressionless",
+     "group": "표정",
+     "tags": "expressionless"
+    },
+    {
+     "id": "expr.closed mouth",
+     "label": "closed mouth",
+     "group": "표정",
+     "tags": "closed mouth"
+    },
+    {
+     "id": "expr.looking at viewer",
+     "label": "looking at viewer",
+     "group": "시선",
+     "tags": "looking at viewer"
+    },
+    {
+     "id": "expr.looking back",
+     "label": "looking back",
+     "group": "시선",
+     "tags": "looking back"
+    },
+    {
+     "id": "expr.looking away",
+     "label": "looking away",
+     "group": "시선",
+     "tags": "looking away"
+    },
+    {
+     "id": "expr.looking down",
+     "label": "looking down",
+     "group": "시선",
+     "tags": "looking down"
+    },
+    {
+     "id": "expr.looking up",
+     "label": "looking up",
+     "group": "시선",
+     "tags": "looking up"
+    },
+    {
+     "id": "expr.looking at another",
+     "label": "looking at another",
+     "group": "시선",
+     "tags": "looking at another"
+    },
+    {
+     "id": "expr.closed eyes",
+     "label": "closed eyes",
+     "group": "시선",
+     "tags": "closed eyes"
+    },
+    {
+     "id": "expr.eye contact",
+     "label": "eye contact",
+     "group": "시선",
+     "tags": "eye contact"
     }
    ],
    "paths": [
     "표정/감정 > 표정",
-    "표정/감정 > 감정"
+    "표정/감정 > 감정",
+    "효과/연출 > 최면_연출"
    ]
-  },
-  {
-   "id": "gaze",
-   "title": "시선",
-   "section": "표정·자세",
-   "target": "lead",
-   "multi": false,
-   "hint": "",
-   "danbooru": "",
-   "items": [
-    {
-     "id": "gaze.looking at viewer",
-     "label": "looking at viewer",
-     "group": "",
-     "tags": "looking at viewer",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "gaze.looking back",
-     "label": "looking back",
-     "group": "",
-     "tags": "looking back",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "gaze.looking away",
-     "label": "looking away",
-     "group": "",
-     "tags": "looking away",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "gaze.looking down",
-     "label": "looking down",
-     "group": "",
-     "tags": "looking down",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "gaze.looking up",
-     "label": "looking up",
-     "group": "",
-     "tags": "looking up",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "gaze.closed eyes",
-     "label": "closed eyes",
-     "group": "",
-     "tags": "closed eyes",
-     "extra": {},
-     "needs": []
-    }
-   ],
-   "paths": []
   },
   {
    "id": "pose",
    "title": "자세",
-   "section": "표정·자세",
-   "target": "lead",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "",
-   "danbooru": "",
+   "hint": "몸 · 다리 · 손 · 제스처",
    "items": [
     {
      "id": "pose.standing",
      "label": "standing",
      "group": "몸",
-     "tags": "standing",
-     "extra": {},
-     "needs": []
+     "tags": "standing"
     },
     {
      "id": "pose.sitting",
      "label": "sitting",
      "group": "몸",
-     "tags": "sitting",
-     "extra": {},
-     "needs": []
+     "tags": "sitting"
     },
     {
      "id": "pose.kneeling",
      "label": "kneeling",
      "group": "몸",
-     "tags": "kneeling",
-     "extra": {},
-     "needs": []
+     "tags": "kneeling"
     },
     {
      "id": "pose.lying",
      "label": "lying",
      "group": "몸",
-     "tags": "lying",
-     "extra": {},
-     "needs": []
+     "tags": "lying"
+    },
+    {
+     "id": "pose.on back",
+     "label": "on back",
+     "group": "몸",
+     "tags": "on back"
+    },
+    {
+     "id": "pose.on stomach",
+     "label": "on stomach",
+     "group": "몸",
+     "tags": "on stomach"
+    },
+    {
+     "id": "pose.on side",
+     "label": "on side",
+     "group": "몸",
+     "tags": "on side"
+    },
+    {
+     "id": "pose.all fours",
+     "label": "all fours",
+     "group": "몸",
+     "tags": "all fours"
+    },
+    {
+     "id": "pose.bent over",
+     "label": "bent over",
+     "group": "몸",
+     "tags": "bent over"
     },
     {
      "id": "pose.squatting",
      "label": "squatting",
      "group": "몸",
-     "tags": "squatting",
-     "extra": {},
-     "needs": []
+     "tags": "squatting"
+    },
+    {
+     "id": "pose.top-down bottom-up",
+     "label": "top-down bottom-up",
+     "group": "몸",
+     "tags": "top-down bottom-up"
+    },
+    {
+     "id": "pose.arched back",
+     "label": "arched back",
+     "group": "몸",
+     "tags": "arched back"
+    },
+    {
+     "id": "pose.twisted torso",
+     "label": "twisted torso",
+     "group": "몸",
+     "tags": "twisted torso"
+    },
+    {
+     "id": "pose.spread legs",
+     "label": "spread legs",
+     "group": "다리",
+     "tags": "spread legs"
+    },
+    {
+     "id": "pose.m legs",
+     "label": "m legs",
+     "group": "다리",
+     "tags": "m legs"
+    },
+    {
+     "id": "pose.legs up",
+     "label": "legs up",
+     "group": "다리",
+     "tags": "legs up"
+    },
+    {
+     "id": "pose.legs apart",
+     "label": "legs apart",
+     "group": "다리",
+     "tags": "legs apart"
+    },
+    {
+     "id": "pose.wide spread legs",
+     "label": "wide spread legs",
+     "group": "다리",
+     "tags": "wide spread legs"
+    },
+    {
+     "id": "pose.knees up",
+     "label": "knees up",
+     "group": "다리",
+     "tags": "knees up"
+    },
+    {
+     "id": "pose.crossed legs",
+     "label": "crossed legs",
+     "group": "다리",
+     "tags": "crossed legs"
+    },
+    {
+     "id": "pose.legs together",
+     "label": "legs together",
+     "group": "다리",
+     "tags": "legs together"
     },
     {
      "id": "pose.arms up",
      "label": "arms up",
      "group": "손·팔",
-     "tags": "arms up",
-     "extra": {},
-     "needs": []
+     "tags": "arms up"
     },
     {
      "id": "pose.arms behind back",
      "label": "arms behind back",
      "group": "손·팔",
-     "tags": "arms behind back",
-     "extra": {},
-     "needs": []
+     "tags": "arms behind back"
+    },
+    {
+     "id": "pose.sheet grab",
+     "label": "sheet grab",
+     "group": "손·팔",
+     "tags": "sheet grab"
+    },
+    {
+     "id": "pose.pillow grab",
+     "label": "pillow grab",
+     "group": "손·팔",
+     "tags": "pillow grab"
+    },
+    {
+     "id": "pose.hands on own chest",
+     "label": "hands on own chest",
+     "group": "손·팔",
+     "tags": "hands on own chest"
     },
     {
      "id": "pose.hand on own chest",
      "label": "hand on own chest",
      "group": "손·팔",
-     "tags": "hand on own chest",
-     "extra": {},
-     "needs": []
+     "tags": "hand on own chest"
+    },
+    {
+     "id": "pose.hand over own mouth",
+     "label": "hand over own mouth",
+     "group": "손·팔",
+     "tags": "hand over own mouth"
+    },
+    {
+     "id": "pose.spread pussy",
+     "label": "spread pussy",
+     "group": "손·팔",
+     "tags": "spread pussy"
+    },
+    {
+     "id": "pose.head on bed",
+     "label": "head on bed",
+     "group": "머리",
+     "tags": "head on bed"
+    },
+    {
+     "id": "pose.head down",
+     "label": "head down",
+     "group": "머리",
+     "tags": "head down"
+    },
+    {
+     "id": "pose.head back",
+     "label": "head back",
+     "group": "머리",
+     "tags": "head back"
     }
    ],
    "paths": [
@@ -780,38 +1008,452 @@
   {
    "id": "action",
    "title": "행동",
-   "section": "행동",
-   "target": "lead",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "",
-   "danbooru": "",
+   "hint": "하는 일 · 다른 인물과의 상호작용",
    "items": [],
    "paths": [
     "행동 > 일상행동",
+    "행동 > 상호작용",
     "행동 > 전투/액션"
    ]
   },
   {
-   "id": "interaction",
-   "title": "상호작용",
-   "section": "행동",
-   "target": "lead",
+   "id": "sex",
+   "title": "성행위",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "",
-   "danbooru": "",
-   "items": [],
+   "hint": "행위 · 체위 · 노출 · 체액",
+   "items": [
+    {
+     "id": "sex.vaginal",
+     "label": "질내",
+     "group": "행위",
+     "tags": "vaginal"
+    },
+    {
+     "id": "sex.anal",
+     "label": "애널",
+     "group": "행위",
+     "tags": "anal"
+    },
+    {
+     "id": "sex.fellatio",
+     "label": "펠라",
+     "group": "행위",
+     "tags": "fellatio"
+    },
+    {
+     "id": "sex.irrumatio",
+     "label": "이라마치오",
+     "group": "행위",
+     "tags": "irrumatio"
+    },
+    {
+     "id": "sex.cunnilingus",
+     "label": "커닐링구스",
+     "group": "행위",
+     "tags": "cunnilingus"
+    },
+    {
+     "id": "sex.paizuri",
+     "label": "파이즈리",
+     "group": "행위",
+     "tags": "paizuri"
+    },
+    {
+     "id": "sex.handjob",
+     "label": "손",
+     "group": "행위",
+     "tags": "handjob"
+    },
+    {
+     "id": "sex.footjob",
+     "label": "발",
+     "group": "행위",
+     "tags": "footjob"
+    },
+    {
+     "id": "sex.thigh sex",
+     "label": "허벅지",
+     "group": "행위",
+     "tags": "thigh sex"
+    },
+    {
+     "id": "sex.fingering",
+     "label": "핑거링",
+     "group": "행위",
+     "tags": "fingering"
+    },
+    {
+     "id": "sex.masturbation",
+     "label": "자위",
+     "group": "행위",
+     "tags": "masturbation"
+    },
+    {
+     "id": "sex.doggystyle, sex from behind, all fours",
+     "label": "후배위",
+     "group": "체위",
+     "tags": "doggystyle, sex from behind, all fours"
+    },
+    {
+     "id": "sex.prone bone, sex from behind, lying, on stomach",
+     "label": "엎드려 눌림",
+     "group": "체위",
+     "tags": "prone bone, sex from behind, lying, on stomach"
+    },
+    {
+     "id": "sex.standing sex, sex from behind, standing, bent over",
+     "label": "서서 뒤로",
+     "group": "체위",
+     "tags": "standing sex, sex from behind, standing, bent over"
+    },
+    {
+     "id": "sex.top-down bottom-up, sex from behind",
+     "label": "엉덩이 들고 엎드림",
+     "group": "체위",
+     "tags": "top-down bottom-up, sex from behind"
+    },
+    {
+     "id": "sex.missionary, on back, spread legs",
+     "label": "정상위",
+     "group": "체위",
+     "tags": "missionary, on back, spread legs"
+    },
+    {
+     "id": "sex.mating press, on back, legs up",
+     "label": "교배 프레스",
+     "group": "체위",
+     "tags": "mating press, on back, legs up"
+    },
+    {
+     "id": "sex.suspended congress, legs wrapped",
+     "label": "들어서",
+     "group": "체위",
+     "tags": "suspended congress, legs wrapped"
+    },
+    {
+     "id": "sex.full nelson, spread legs",
+     "label": "풀넬슨",
+     "group": "체위",
+     "tags": "full nelson, spread legs"
+    },
+    {
+     "id": "sex.cowgirl position, girl on top, straddling",
+     "label": "기승위",
+     "group": "체위",
+     "tags": "cowgirl position, girl on top, straddling"
+    },
+    {
+     "id": "sex.reverse cowgirl position, girl on top",
+     "label": "역기승위",
+     "group": "체위",
+     "tags": "reverse cowgirl position, girl on top"
+    },
+    {
+     "id": "sex.spooning, on side",
+     "label": "옆으로",
+     "group": "체위",
+     "tags": "spooning, on side"
+    },
+    {
+     "id": "sex.kneeling, fellatio",
+     "label": "무릎 꿇고 입으로",
+     "group": "체위",
+     "tags": "kneeling, fellatio"
+    },
+    {
+     "id": "sex.deepthroat",
+     "label": "깊숙이",
+     "group": "체위",
+     "tags": "deepthroat"
+    },
+    {
+     "id": "sex.lying, on back, fellatio",
+     "label": "누워서 입으로",
+     "group": "체위",
+     "tags": "lying, on back, fellatio"
+    },
+    {
+     "id": "sex.69",
+     "label": "69",
+     "group": "체위",
+     "tags": "69"
+    },
+    {
+     "id": "sex.clothed sex",
+     "label": "clothed sex",
+     "group": "묘사",
+     "tags": "clothed sex"
+    },
+    {
+     "id": "sex.rough sex",
+     "label": "rough sex",
+     "group": "묘사",
+     "tags": "rough sex"
+    },
+    {
+     "id": "sex.motion lines",
+     "label": "motion lines",
+     "group": "묘사",
+     "tags": "motion lines"
+    },
+    {
+     "id": "sex.trembling",
+     "label": "trembling",
+     "group": "묘사",
+     "tags": "trembling"
+    },
+    {
+     "id": "sex.heavy breathing",
+     "label": "heavy breathing",
+     "group": "묘사",
+     "tags": "heavy breathing"
+    },
+    {
+     "id": "sex.cum in pussy",
+     "label": "cum in pussy",
+     "group": "묘사",
+     "tags": "cum in pussy"
+    },
+    {
+     "id": "sex.cum overflow",
+     "label": "cum overflow",
+     "group": "묘사",
+     "tags": "cum overflow"
+    },
+    {
+     "id": "sex.cum on body",
+     "label": "cum on body",
+     "group": "묘사",
+     "tags": "cum on body"
+    },
+    {
+     "id": "sex.after sex",
+     "label": "after sex",
+     "group": "묘사",
+     "tags": "after sex"
+    },
+    {
+     "id": "sex.clothed female nude male",
+     "label": "여착남탈",
+     "group": "노출",
+     "tags": "clothed female nude male"
+    },
+    {
+     "id": "sex.nude",
+     "label": "나체",
+     "group": "노출",
+     "tags": "nude"
+    },
+    {
+     "id": "sex.completely nude",
+     "label": "완전 나체",
+     "group": "노출",
+     "tags": "completely nude"
+    },
+    {
+     "id": "sex.naked towel",
+     "label": "수건만",
+     "group": "노출",
+     "tags": "naked towel"
+    },
+    {
+     "id": "sex.naked apron",
+     "label": "앞치마만",
+     "group": "노출",
+     "tags": "naked apron"
+    },
+    {
+     "id": "sex.naked shirt",
+     "label": "셔츠만",
+     "group": "노출",
+     "tags": "naked shirt"
+    },
+    {
+     "id": "sex.underwear only",
+     "label": "속옷만",
+     "group": "노출",
+     "tags": "underwear only"
+    },
+    {
+     "id": "sex.breasts out",
+     "label": "breasts out",
+     "group": "부분 노출",
+     "tags": "breasts out"
+    },
+    {
+     "id": "sex.bra pull",
+     "label": "bra pull",
+     "group": "부분 노출",
+     "tags": "bra pull"
+    },
+    {
+     "id": "sex.bra lift",
+     "label": "bra lift",
+     "group": "부분 노출",
+     "tags": "bra lift"
+    },
+    {
+     "id": "sex.shirt lift",
+     "label": "shirt lift",
+     "group": "부분 노출",
+     "tags": "shirt lift"
+    },
+    {
+     "id": "sex.shirt pull",
+     "label": "shirt pull",
+     "group": "부분 노출",
+     "tags": "shirt pull"
+    },
+    {
+     "id": "sex.open shirt",
+     "label": "open shirt",
+     "group": "부분 노출",
+     "tags": "open shirt"
+    },
+    {
+     "id": "sex.breast slip",
+     "label": "breast slip",
+     "group": "부분 노출",
+     "tags": "breast slip"
+    },
+    {
+     "id": "sex.nipple slip",
+     "label": "nipple slip",
+     "group": "부분 노출",
+     "tags": "nipple slip"
+    },
+    {
+     "id": "sex.panties aside",
+     "label": "panties aside",
+     "group": "부분 노출",
+     "tags": "panties aside"
+    },
+    {
+     "id": "sex.panty pull",
+     "label": "panty pull",
+     "group": "부분 노출",
+     "tags": "panty pull"
+    },
+    {
+     "id": "sex.skirt lift",
+     "label": "skirt lift",
+     "group": "부분 노출",
+     "tags": "skirt lift"
+    },
+    {
+     "id": "sex.pants pull",
+     "label": "pants pull",
+     "group": "부분 노출",
+     "tags": "pants pull"
+    },
+    {
+     "id": "sex.shorts pull",
+     "label": "shorts pull",
+     "group": "부분 노출",
+     "tags": "shorts pull"
+    },
+    {
+     "id": "sex.bottomless",
+     "label": "bottomless",
+     "group": "부분 노출",
+     "tags": "bottomless"
+    },
+    {
+     "id": "sex.panties around one leg",
+     "label": "panties around one leg",
+     "group": "부분 노출",
+     "tags": "panties around one leg"
+    },
+    {
+     "id": "sex.pantyhose pull",
+     "label": "pantyhose pull",
+     "group": "부분 노출",
+     "tags": "pantyhose pull"
+    },
+    {
+     "id": "sex.torn pantyhose",
+     "label": "torn pantyhose",
+     "group": "부분 노출",
+     "tags": "torn pantyhose"
+    },
+    {
+     "id": "sex.torn thighhighs",
+     "label": "torn thighhighs",
+     "group": "부분 노출",
+     "tags": "torn thighhighs"
+    },
+    {
+     "id": "sex.thighhighs pull",
+     "label": "thighhighs pull",
+     "group": "부분 노출",
+     "tags": "thighhighs pull"
+    },
+    {
+     "id": "sex.open clothes",
+     "label": "open clothes",
+     "group": "부분 노출",
+     "tags": "open clothes"
+    },
+    {
+     "id": "sex.clothes down",
+     "label": "clothes down",
+     "group": "부분 노출",
+     "tags": "clothes down"
+    },
+    {
+     "id": "sex.undressing",
+     "label": "undressing",
+     "group": "부분 노출",
+     "tags": "undressing"
+    },
+    {
+     "id": "sex.clothing aside",
+     "label": "clothing aside",
+     "group": "부분 노출",
+     "tags": "clothing aside"
+    },
+    {
+     "id": "sex.torn clothes",
+     "label": "torn clothes",
+     "group": "부분 노출",
+     "tags": "torn clothes"
+    },
+    {
+     "id": "sex.pov hands",
+     "label": "POV (내 시점)",
+     "group": "상대 표현",
+     "tags": "pov hands"
+    },
+    {
+     "id": "sex.faceless male",
+     "label": "얼굴 없는 남자",
+     "group": "상대 표현",
+     "tags": "faceless male"
+    },
+    {
+     "id": "sex.out of frame",
+     "label": "화면 밖",
+     "group": "상대 표현",
+     "tags": "out of frame"
+    }
+   ],
    "paths": [
-    "행동 > 상호작용"
+    "행동 > 성적행위",
+    "효과/연출 > 단면도"
    ]
   },
   {
    "id": "props",
    "title": "소품",
-   "section": "소품",
-   "target": "lead",
+   "section": "",
+   "target": "char",
    "multi": true,
-   "hint": "",
-   "danbooru": "",
+   "hint": "들고 있는 것 · 주변 사물 · 동물",
    "items": [],
    "paths": [
     "사물 > 기타 사물",
@@ -821,134 +1463,56 @@
     "사물 > 전자기기",
     "사물 > 가구",
     "사물 > 악기",
-    "동물/생물 > 동물 부위",
     "동물/생물 > 동물",
     "동물/생물 > 식물",
     "동물/생물 > 환상종",
     "동물/생물 > 곤충"
    ]
-  },
-  {
-   "id": "focus",
-   "title": "포커스",
-   "section": "구도",
-   "target": "lead",
-   "multi": true,
-   "hint": "무엇을 강조하나 · '~ focus' 태그는 여기로",
-   "danbooru": "",
-   "items": [
-    {
-     "id": "focus.eye focus",
-     "label": "eye focus",
-     "group": "",
-     "tags": "eye focus",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "focus.hand focus",
-     "label": "hand focus",
-     "group": "",
-     "tags": "hand focus",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "focus.foot focus",
-     "label": "foot focus",
-     "group": "",
-     "tags": "foot focus",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "focus.solo focus",
-     "label": "solo focus",
-     "group": "",
-     "tags": "solo focus",
-     "extra": {},
-     "needs": []
-    }
-   ],
-   "paths": []
-  },
-  {
-   "id": "detail",
-   "title": "신체",
-   "section": "외모",
-   "target": "lead",
-   "multi": true,
-   "hint": "",
-   "danbooru": "",
-   "items": [
-    {
-     "id": "detail.sweat",
-     "label": "sweat",
-     "group": "",
-     "tags": "sweat",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "detail.tears",
-     "label": "tears",
-     "group": "",
-     "tags": "tears",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "detail.steam",
-     "label": "steam",
-     "group": "",
-     "tags": "steam",
-     "extra": {},
-     "needs": []
-    },
-    {
-     "id": "detail.shiny skin",
-     "label": "shiny skin",
-     "group": "",
-     "tags": "shiny skin",
-     "extra": {},
-     "needs": []
-    }
-   ],
-   "paths": [
-    "신체 > 신체 부위",
-    "신체 > 피부",
-    "신체 > 체형",
-    "신체 > 신체 개조",
-    "효과/연출 > 특수_상태"
-   ]
   }
  ],
  "order": [
-  "place",
-  "light",
-  "artstyle",
-  "angle",
-  "framing",
-  "effect",
-  "traits",
-  "hair",
-  "face",
+  "scene",
+  "style",
+  "comp",
+  "looks",
   "outfit",
-  "legwear",
-  "accessory",
-  "exposure",
-  "partial",
-  "expression",
-  "gaze",
+  "expr",
   "pose",
   "action",
-  "interaction",
-  "act",
-  "position",
-  "sexmod",
-  "partnerstyle",
-  "props",
-  "focus",
-  "detail"
+  "sex",
+  "props"
+ ],
+ "merge": {
+  "place": "scene",
+  "light": "scene",
+  "artstyle": "style",
+  "angle": "comp",
+  "framing": "comp",
+  "effect": "comp",
+  "focus": "comp",
+  "traits": "looks",
+  "hair": "looks",
+  "face": "looks",
+  "detail": "looks",
+  "outfit": "outfit",
+  "legwear": "outfit",
+  "accessory": "outfit",
+  "expression": "expr",
+  "gaze": "expr",
+  "pose": "pose",
+  "action": "action",
+  "interaction": "action",
+  "act": "sex",
+  "position": "sex",
+  "sexmod": "sex",
+  "exposure": "sex",
+  "partial": "sex",
+  "partnerstyle": "sex",
+  "props": "props"
+ },
+ "mainText": [
+  "인물 > 인원수",
+  "아티스트 > 개인",
+  "아티스트 > 서클/그룹"
  ]
 }

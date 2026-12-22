@@ -10,9 +10,10 @@ struct ItemGroup: Identifiable {
 struct RowSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    let rowID: String
-    @State private var query = ""
     @Environment(TagDB.self) private var db
+    let rowID: String
+    let scope: Scope
+    @State private var query = ""
     @State private var open: Set<String> = []
     @State private var editing: TagItem?
     @State private var showSettings = false
@@ -28,12 +29,13 @@ struct RowSheet: View {
         }
     }
 
+    /// 소제목별로 묶기 (처음 나온 순서대로)
     static func grouped(_ items: [TagItem]) -> [ItemGroup] {
         var order: [String] = []
         var map: [String: [TagItem]] = [:]
         for it in items {
-            if map[it.group] == nil { order.append(it.group) }
-            map[it.group, default: []].append(it)
+            if map[it.sub] == nil { order.append(it.sub) }
+            map[it.sub, default: []].append(it)
         }
         return order.map { ItemGroup(name: $0, items: map[$0] ?? []) }
     }
@@ -42,30 +44,40 @@ struct RowSheet: View {
         switch m {
         case .off: return "이 태그 그룹은 쓰지 않아요"
         case .use: return multi ? "고른 칩을 모두 넣어요" : "고른 칩 하나를 넣어요"
-        case .random: return "고른 칩 중 하나를 매번 무작위로 넣어요"
-        case .cycle: return "고른 칩을 한 묶음마다 차례대로 바꿔 넣어요"
+        case .random: return multi ? "소제목마다 고른 칩 중 하나를 매번 무작위로 넣어요" : "고른 칩 중 하나를 매번 무작위로 넣어요"
+        case .cycle: return multi ? "소제목마다 고른 칩을 한 묶음마다 차례대로 바꿔 넣어요" : "고른 칩을 한 묶음마다 차례대로 바꿔 넣어요"
+        }
+    }
+
+    private var whereText: String {
+        switch scope {
+        case .main:
+            let t = store.lib.rows.first { $0.id == rowID }?.target ?? .main
+            return t == .mainEnd ? "메인 프롬프트 맨 끝" : t == .neg ? "네거티브" : "메인 프롬프트"
+        case .slot(let sid):
+            let i = store.slotIndex(sid) ?? 0
+            return Router.slotName(i, lib: store.lib, db: db) + " 프롬프트"
         }
     }
 
     private var modeBinding: Binding<PickMode> {
         Binding(
-            get: { store.state(rowID).mode },
+            get: { store.state(rowID, scope).mode },
             set: { m in
-                var st = store.state(rowID)
+                var st = store.state(rowID, scope)
                 st.mode = m
-                store.setState(rowID, st)
+                store.setState(rowID, scope, st)
             }
         )
     }
 
     @ViewBuilder
     private func content(_ row: Row) -> some View {
-        let st = store.state(rowID)
-        let picked = PromptBuilder.pickedIDs(store.lib)
+        let st = store.state(rowID, scope)
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let shown = row.items.filter { PromptBuilder.visible($0, picked) || st.picks.contains($0.id) }
-        let hidden = row.items.count - shown.count
-        let matched = q.isEmpty ? shown : shown.filter { $0.label.lowercased().contains(q) || $0.tags.lowercased().contains(q) }
+        let matched = q.isEmpty ? row.items : row.items.filter {
+            $0.label.lowercased().contains(q) || $0.tags.lowercased().contains(q) || ChipText.ko($0, db).lowercased().contains(q)
+        }
         List {
             Section {
                 Picker("방식", selection: modeBinding) {
@@ -74,13 +86,13 @@ struct RowSheet: View {
                 .pickerStyle(.segmented)
                 Text(Self.modeHint(st.mode, multi: row.multi)).font(.caption).foregroundStyle(.secondary)
             } footer: {
-                Text("→ \(row.target.label)" + (row.hint.isEmpty ? "" : " · " + row.hint))
+                Text("→ \(whereText)" + (row.hint.isEmpty ? "" : " · " + row.hint))
             }
 
             ForEach(Self.grouped(matched)) { g in
-                Section(g.name.isEmpty ? "항목" : g.name) {
+                Section(g.name) {
                     FlowLayout(spacing: 6) {
-                        ForEach(g.items) { it in chip(it, st, picked) }
+                        ForEach(g.items) { it in chip(it, st) }
                     }
                     .padding(.vertical, 4)
                 }
@@ -88,22 +100,16 @@ struct RowSheet: View {
             if matched.isEmpty && !q.isEmpty {
                 Section { Text("이 그룹 칩에는 '\(query)'가 없어요. 아래 사전 결과를 보세요").font(.caption).foregroundStyle(.secondary) }
             }
-            if hidden > 0 {
-                Section {
-                    Text("조건이 안 맞아 숨긴 칩 \(hidden)개 — 조건이 되는 칩을 다른 그룹에서 먼저 골라야 보여요")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
 
             Section {
                 TagDBStatusRow()
                 if db.ready && !q.isEmpty {
-                    let scope: Set<Int>? = row.paths.isEmpty ? nil : db.pathIndexes(row.paths)
-                    let found = db.search(query, paths: scope, limit: 80)
-                    Text(scope == nil ? "전체 사전에서 '\(query)'" : "이 그룹 분류에서 '\(query)'")
+                    let scopePaths: Set<Int>? = row.paths.isEmpty ? nil : db.pathIndexes(row.paths)
+                    let found = db.search(query, paths: scopePaths, limit: 80)
+                    Text(scopePaths == nil ? "전체 사전에서 '\(query)'" : "이 그룹 분류에서 '\(query)'")
                         .font(.caption).foregroundStyle(.secondary)
                     if found.isEmpty {
-                        Text(scope == nil ? "사전에도 없어요" : "이 그룹 분류에는 없어요. 프롬프트 탭의 🔍에서 전체를 찾아보세요").font(.caption).foregroundStyle(.secondary)
+                        Text(scopePaths == nil ? "사전에도 없어요" : "이 그룹 분류에는 없어요. 프롬프트 탭의 🔍에서 전체를 찾아보세요").font(.caption).foregroundStyle(.secondary)
                     } else {
                         FlowLayout(spacing: 6) {
                             ForEach(found) { t in dictChip(t, row, st) }
@@ -121,7 +127,10 @@ struct RowSheet: View {
                                 .padding(.vertical, 4)
                             }
                         } label: {
-                            Label(p, systemImage: "books.vertical")
+                            HStack(spacing: 6) {
+                                Text(Classifier.leaf(p))
+                                Text(p.components(separatedBy: " > ").first ?? "").font(.caption2).foregroundStyle(.tertiary)
+                            }
                         }
                     }
                     if row.paths.isEmpty {
@@ -136,6 +145,7 @@ struct RowSheet: View {
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "이 그룹에서 찾기 (영어/한국어)")
+        .scrollDismissesKeyboard(.interactively)
         .task { await db.load() }
         .navigationTitle(row.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -144,7 +154,7 @@ struct RowSheet: View {
                 Menu {
                     Button { editing = TagItem(label: "", group: "") } label: { Label("직접 칩 추가", systemImage: "plus") }
                     Button { showSettings = true } label: { Label("태그 그룹 설정", systemImage: "slider.horizontal.3") }
-                    Button(role: .destructive) { clear() } label: { Label("선택 모두 해제", systemImage: "xmark.circle") }
+                    Button(role: .destructive) { store.setState(rowID, scope, RowState()) } label: { Label("선택 모두 해제", systemImage: "xmark.circle") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -160,16 +170,13 @@ struct RowSheet: View {
         }
     }
 
-    private func chip(_ it: TagItem, _ st: RowState, _ picked: Set<String>) -> some View {
+    private func chip(_ it: TagItem, _ st: RowState) -> some View {
         let on = st.picks.contains(it.id) && st.mode != .off
         let w = st.weights[it.id] ?? 1
-        let blocked = !PromptBuilder.visible(it, picked)
-        return Chip(text: it.label.isEmpty ? it.tags : it.label,
-                    sub: abs(w - 1) > 0.001 ? "×" + PromptBuilder.fmt(w) : nil,
-                    on: on, dim: blocked)
-            .onTapGesture { store.toggle(it.id, in: rowID) }
+        return TagChip(item: it, on: on, weight: w)
+            .onTapGesture { store.toggle(it.id, in: rowID, scope) }
             .contextMenu {
-                Text(it.tags.isEmpty ? "(태그 없음)" : it.tags)
+                if !it.label.isEmpty && Seed.normTags(it.label) != Seed.normTags(it.tags) { Text(it.label) }
                 Menu("가중치") {
                     ForEach([0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.8], id: \.self) { v in
                         Button((abs(v - w) < 0.001 ? "✓ " : "") + PromptBuilder.fmt(v)) { setWeight(it.id, v) }
@@ -182,14 +189,14 @@ struct RowSheet: View {
 
     private func dictChip(_ t: DictTag, _ row: Row, _ st: RowState) -> some View {
         let text = Danbooru.promptText(t)
-        let item = row.items.first { normTag($0.tags) == normTag(text) }
+        let item = row.items.first { Seed.normTags($0.tags) == Seed.normTags(text) }
         let on = item.map { st.picks.contains($0.id) } ?? false
         return DictChip(tag: t, on: on)
             .onTapGesture {
                 if let item, on {
-                    store.toggle(item.id, in: rowID)
+                    store.toggle(item.id, in: rowID, scope)
                 } else {
-                    store.addTag(t.name, category: t.category, to: rowID)
+                    store.addTag(t.name, category: t.category, sub: Classifier.leaf(db.pathName(t)), to: rowID, scope)
                 }
             }
             .contextMenu {
@@ -199,25 +206,25 @@ struct RowSheet: View {
     }
 
     private func setWeight(_ id: String, _ v: Double) {
-        var st = store.state(rowID)
+        var st = store.state(rowID, scope)
         st.weights[id] = abs(v - 1) < 0.001 ? nil : v
-        store.setState(rowID, st)
+        store.setState(rowID, scope, st)
     }
 
     private func deleteItem(_ id: String) {
         guard let ri = store.rowIndex(rowID) else { return }
         store.lib.rows[ri].items.removeAll { $0.id == id }
-        var st = store.state(rowID)
-        st.picks.removeAll { $0 == id }
-        st.weights[id] = nil
-        if st.picks.isEmpty { st.mode = .off }
-        store.setState(rowID, st)
+        // 이 칩을 고른 모든 칸에서 빼기
+        func strip(_ st: inout RowState) {
+            st.picks.removeAll { $0 == id }
+            st.weights[id] = nil
+            if st.picks.isEmpty { st.mode = .off }
+        }
+        if var st = store.lib.recipe.rows[rowID] { strip(&st); store.lib.recipe.rows[rowID] = st }
+        for i in store.lib.recipe.slots.indices {
+            if var st = store.lib.recipe.slots[i].rows[rowID] { strip(&st); store.lib.recipe.slots[i].rows[rowID] = st }
+        }
     }
-
-    private func clear() {
-        store.setState(rowID, RowState())
-    }
-
 }
 
 struct ItemEditor: View {
@@ -225,54 +232,43 @@ struct ItemEditor: View {
     @Environment(\.dismiss) private var dismiss
     let rowID: String
     @State private var item: TagItem
+    @State private var desc: String
 
     init(rowID: String, item: TagItem) {
         self.rowID = rowID
         _item = State(initialValue: item)
-    }
-
-    private var row: Row? { store.lib.rows.first { $0.id == rowID } }
-
-    private func extra(_ t: Target) -> Binding<String> {
-        Binding(get: { item.extra[t.rawValue] ?? "" },
-                set: { item.extra[t.rawValue] = $0.isEmpty ? nil : $0 })
+        let same = item.label.isEmpty || Seed.normTags(item.label) == Seed.normTags(item.tags)
+        _desc = State(initialValue: same ? "" : item.label)
     }
 
     var body: some View {
-        let target = row?.target ?? .lead
         NavigationStack {
             Form {
-                Section("칩") {
-                    TextField("칩에 보일 이름", text: $item.label)
-                    TextField("묶음 이름 (선택)", text: $item.group)
-                }
                 Section {
-                    TextField("태그", text: $item.tags, axis: .vertical).lineLimit(2...8)
+                    TextField("태그 (예: lying, on back)", text: $item.tags, axis: .vertical)
+                        .lineLimit(2...8)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
                 } header: {
-                    Text("태그 → \(target.label)")
-                }
-                Section {
-                    ForEach(Target.allCases.filter { $0 != target }) { t in
-                        TextField(t.label, text: extra(t), axis: .vertical).lineLimit(1...4)
-                    }
-                } header: {
-                    Text("다른 칸에 같이 넣을 태그 (선택)")
+                    Text("태그")
                 } footer: {
-                    Text("예: 이 칩을 고르면 상대 칸에도 태그가 같이 들어가게 할 때")
+                    Text("고르면 이 태그가 그대로 들어가요")
                 }
-                if !item.needs.isEmpty {
-                    Section("보이는 조건") {
-                        Text(item.needs.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
-                    }
+                Section {
+                    TextField("한글 설명 (선택)", text: $desc)
+                    TextField("소제목 (선택, 비면 '내 칩')", text: $item.group)
+                } footer: {
+                    Text("설명을 비우면 태그 사전의 한국어가 작게 보여요")
                 }
             }
-            .navigationTitle(item.label.isEmpty ? "새 칩" : item.label)
+            .navigationTitle(item.tags.isEmpty ? "새 칩" : "칩 편집")
             .navigationBarTitleDisplayMode(.inline)
+            .keyboardDone()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("저장") { save(); dismiss() }
-                        .disabled(item.label.trimmingCharacters(in: .whitespaces).isEmpty && item.tags.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(item.tags.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
@@ -281,7 +277,9 @@ struct ItemEditor: View {
     private func save() {
         guard let ri = store.rowIndex(rowID) else { return }
         var it = item
-        if it.label.trimmingCharacters(in: .whitespaces).isEmpty { it.label = String(it.tags.prefix(24)) }
+        it.tags = PromptBuilder.clean(it.tags)
+        let d = desc.trimmingCharacters(in: .whitespaces)
+        it.label = d.isEmpty ? it.tags : d
         if let k = store.lib.rows[ri].items.firstIndex(where: { $0.id == it.id }) {
             store.lib.rows[ri].items[k] = it
         } else {
@@ -305,22 +303,17 @@ struct RowSettingsForm: View {
     var body: some View {
         Form {
             if store.rowIndex(rowID) != nil {
-                Section("태그 그룹") {
+                Section {
                     TextField("제목", text: b(\.title, ""))
-                    TextField("구역 (프롬프트 탭의 소제목)", text: b(\.section, ""))
-                    Picker("넣을 칸", selection: b(\.target, Target.lead)) {
+                    Picker("붙는 곳", selection: b(\.target, Target.char)) {
                         ForEach(Target.allCases) { Text($0.label).tag($0) }
                     }
-                    Toggle("여러 개 고르기", isOn: b(\.multi, false))
+                    Toggle("여러 개 고르기", isOn: b(\.multi, true))
                     TextField("설명 (선택)", text: b(\.hint, ""), axis: .vertical)
-                }
-                Section {
-                    Picker("먼저 켜져 있어야 할 그룹", selection: b(\.requires, nil as String?)) {
-                        Text("없음").tag(String?.none)
-                        ForEach(store.lib.rows.filter { $0.id != rowID }) { r in Text(r.title).tag(Optional(r.id)) }
-                    }
+                } header: {
+                    Text("태그 그룹")
                 } footer: {
-                    Text("고르면 그 그룹이 켜져 있을 때만 이 그룹이 쓰여요")
+                    Text("'캐릭터마다'는 캐릭터 칸마다 따로 골라요")
                 }
                 Section {
                     NavigationLink {
@@ -333,8 +326,7 @@ struct RowSettingsForm: View {
                 }
                 Section {
                     Button("이 태그 그룹 삭제", role: .destructive) {
-                        store.lib.rows.removeAll { $0.id == rowID }
-                        store.lib.recipe.rows[rowID] = nil
+                        store.deleteRow(rowID)
                         dismiss()
                     }
                 }
@@ -344,6 +336,7 @@ struct RowSettingsForm: View {
         }
         .navigationTitle("태그 그룹 설정")
         .navigationBarTitleDisplayMode(.inline)
+        .keyboardDone()
     }
 }
 

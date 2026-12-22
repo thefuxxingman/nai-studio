@@ -57,7 +57,9 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in
             if p != .active { store.saveNow() }
+            if p == .active { Keyboard.installTapToDismiss() }
         }
+        .onAppear { Keyboard.installTapToDismiss() }
         .task { await tagDB.load() }
         .task(id: phase) {
             // 화면에 떠 있는 동안 2분마다 Opus 잔량·Anlas 갱신
