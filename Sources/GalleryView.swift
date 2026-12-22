@@ -13,6 +13,10 @@ struct GalleryView: View {
     @State private var favOnly = false
     @State private var charFilter: String?
     @State private var labelFilter: String?
+    @State private var frames = FrameBox()
+    @State private var dragAnchor: Int?
+    @State private var dragBase: Set<String>?
+    @State private var dragSelect = true
 
     enum Sort: String, CaseIterable, Identifiable {
         case newest, oldest, byChar
@@ -154,32 +158,33 @@ struct GalleryView: View {
                             .padding(.top, 60)
                     }
                     if !gallery.items.isEmpty { filterBar }
-                    if sort == .byChar {
-                        let list = filtered
-                        let groups = list.reduce(into: [String]()) { acc, r in
-                            let k = Self.chars(r).first ?? "이름 없음"
-                            if !acc.contains(k) { acc.append(k) }
-                        }
-                        LazyVGrid(columns: cols, spacing: 3, pinnedViews: [.sectionHeaders]) {
-                            ForEach(groups, id: \.self) { g in
-                                Section {
-                                    ForEach(list.filter { (Self.chars($0).first ?? "이름 없음") == g }) { r in cell(r) }
-                                } header: {
-                                    Text(g).font(.subheadline.bold())
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal)
-                                        .padding(.vertical, 6)
-                                        .background(.bar)
+                    Group {
+                        if sort == .byChar {
+                            LazyVGrid(columns: cols, spacing: 3, pinnedViews: [.sectionHeaders]) {
+                                ForEach(charGroups) { g in
+                                    Section {
+                                        ForEach(g.items) { r in cell(r) }
+                                    } header: {
+                                        Text(g.name).font(.subheadline.bold())
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal)
+                                            .padding(.vertical, 6)
+                                            .background(.bar)
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyVGrid(columns: cols, spacing: 3) {
+                                ForEach(filtered) { r in
+                                    cell(r)
                                 }
                             }
                         }
-                    } else {
-                        LazyVGrid(columns: cols, spacing: 3) {
-                            ForEach(filtered) { r in
-                                cell(r)
-                            }
-                        }
                     }
+                    .coordinateSpace(.named("galleryGrid"))
+                    .gesture(DragSelectGesture(enabled: selecting, space: "galleryGrid",
+                                               onBegin: { dragBegin($0) }, onMove: { dragMove($0) }, onEnd: { dragEnd() }))
+                    .sensoryFeedback(.selection, trigger: sel.count) { _, _ in dragAnchor != nil }
                     if !gallery.items.isEmpty && filtered.isEmpty {
                         Text("조건에 맞는 이미지가 없어요").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 30)
                     }
@@ -188,6 +193,13 @@ struct GalleryView: View {
             }
             .navigationTitle("갤러리")
             .navigationBarTitleDisplayMode(.inline)
+            // 선택 중에는 탭 막대를 숨겨 아래 도구 막대와 겹치지 않게 (사진 앱처럼)
+            .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+            .animation(.easeInOut(duration: 0.2), value: selecting)
+            .onChange(of: sort) { frames.map = [:] }
+            .onChange(of: charFilter) { frames.map = [:] }
+            .onChange(of: labelFilter) { frames.map = [:] }
+            .onChange(of: favOnly) { frames.map = [:] }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button(selecting ? "완료" : "선택") {
@@ -218,9 +230,66 @@ struct GalleryView: View {
         }
     }
 
+    struct CharGroup: Identifiable {
+        let name: String
+        let items: [ImageRecord]
+        var id: String { name }
+    }
+
+    /// 캐릭터별 묶음 (화면 순서대로)
+    private var charGroups: [CharGroup] {
+        var order: [String] = []
+        var map: [String: [ImageRecord]] = [:]
+        for r in filtered {
+            let k = Self.chars(r).first ?? "이름 없음"
+            if map[k] == nil { order.append(k) }
+            map[k, default: []].append(r)
+        }
+        return order.map { CharGroup(name: $0, items: map[$0] ?? []) }
+    }
+
+    /// 화면에 보이는 순서 (드래그 선택 범위 계산용)
+    private var displayed: [ImageRecord] {
+        sort == .byChar ? charGroups.flatMap { $0.items } : filtered
+    }
+
+    private func index(at p: CGPoint, in list: [ImageRecord]) -> Int? {
+        list.firstIndex { r in frames.map[r.id]?.contains(p) ?? false }
+    }
+
+    /// 사진 앱처럼: 처음 칸이 안 골라져 있으면 끄는 범위를 고르고, 골라져 있으면 해제. 범위 밖은 처음 상태로
+    private func dragBegin(_ p: CGPoint) {
+        let list = displayed
+        guard let i = index(at: p, in: list) else { return }
+        dragAnchor = i
+        dragBase = sel
+        dragSelect = !sel.contains(list[i].id)
+        dragMove(p)
+    }
+
+    private func dragMove(_ p: CGPoint) {
+        guard let a = dragAnchor, let base = dragBase else {
+            dragBegin(p)
+            return
+        }
+        let list = displayed
+        guard let i = index(at: p, in: list), a < list.count else { return }
+        var s = base
+        for k in min(a, i)...max(a, i) {
+            if dragSelect { s.insert(list[k].id) } else { s.remove(list[k].id) }
+        }
+        if s != sel { sel = s }
+    }
+
+    private func dragEnd() {
+        dragAnchor = nil
+        dragBase = nil
+    }
+
     private func cell(_ r: ImageRecord) -> some View {
         Color.clear
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("galleryGrid")) } action: { frames.map[r.id] = $0 }
             .overlay { ThumbView(id: r.id) }
             .clipped()
             .overlay(alignment: .topLeading) {

@@ -17,6 +17,8 @@ struct RowSheet: View {
     @State private var open: Set<String> = []
     @State private var editing: TagItem?
     @State private var showSettings = false
+    /// 강도 편집 중인 칩 id
+    @State private var weightFor: String?
 
     var body: some View {
         NavigationStack {
@@ -175,15 +177,16 @@ struct RowSheet: View {
         let w = st.weights[it.id] ?? 1
         return TagChip(item: it, on: on, weight: w)
             .onTapGesture { store.toggle(it.id, in: rowID, scope) }
-            .contextMenu {
-                if !it.label.isEmpty && Seed.normTags(it.label) != Seed.normTags(it.tags) { Text(it.label) }
-                Menu("가중치") {
-                    ForEach([0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.8], id: \.self) { v in
-                        Button((abs(v - w) < 0.001 ? "✓ " : "") + PromptBuilder.fmt(v)) { setWeight(it.id, v) }
-                    }
-                }
-                Button { editing = it } label: { Label("편집", systemImage: "pencil") }
-                Button(role: .destructive) { deleteItem(it.id) } label: { Label("삭제", systemImage: "trash") }
+            .onLongPressGesture(minimumDuration: 0.35) { weightFor = it.id }
+            .sensoryFeedback(.impact(weight: .light), trigger: weightFor == it.id) { _, new in new }
+            .popover(isPresented: Binding(get: { weightFor == it.id }, set: { if !$0 { weightFor = nil } })) {
+                WeightEditor(
+                    item: it,
+                    weight: Binding(get: { store.state(rowID, scope).weights[it.id] ?? 1 }, set: { setWeight(it.id, $0) }),
+                    onEdit: { weightFor = nil; editing = it },
+                    onDelete: { weightFor = nil; deleteItem(it.id) }
+                )
+                .presentationCompactAdaptation(.popover)
             }
     }
 
@@ -205,9 +208,14 @@ struct RowSheet: View {
             }
     }
 
+    /// 강도를 바꾸면 그 칩을 고른 상태로 만든다
     private func setWeight(_ id: String, _ v: Double) {
         var st = store.state(rowID, scope)
         st.weights[id] = abs(v - 1) < 0.001 ? nil : v
+        if abs(v - 1) >= 0.001 && !st.picks.contains(id) {
+            st.picks.append(id)
+            if st.mode == .off { st.mode = .use }
+        }
         store.setState(rowID, scope, st)
     }
 
@@ -224,6 +232,72 @@ struct RowSheet: View {
         for i in store.lib.recipe.slots.indices {
             if var st = store.lib.recipe.slots[i].rows[rowID] { strip(&st); store.lib.recipe.slots[i].rows[rowID] = st }
         }
+    }
+}
+
+/// 칩을 길게 눌렀을 때: 강도(-5~5) 슬라이더·숫자 입력, 편집·삭제
+struct WeightEditor: View {
+    let item: TagItem
+    @Binding var weight: Double
+    var onEdit: () -> Void
+    var onDelete: () -> Void
+    @Environment(TagDB.self) private var db
+    @State private var text = ""
+    @FocusState private var typing: Bool
+
+    private static let presets: [Double] = [-1, 0.5, 0.8, 1, 1.2, 1.5, 2]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ChipText.en(item)).font(.headline).lineLimit(2)
+                let ko = ChipText.ko(item, db)
+                if !ko.isEmpty { Text(ko).font(.caption).foregroundStyle(.secondary) }
+            }
+            HStack(spacing: 8) {
+                Slider(value: $weight, in: -5...5, step: 0.05)
+                TextField("1", text: $text)
+                    .keyboardType(.numbersAndPunctuation)
+                    .multilineTextAlignment(.center)
+                    .font(.body.monospacedDigit())
+                    .frame(width: 64)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($typing)
+                    .submitLabel(.done)
+                    .onSubmit { typing = false }
+            }
+            HStack(spacing: 5) {
+                ForEach(Self.presets, id: \.self) { v in
+                    Button(PromptBuilder.fmt(v)) { weight = v; text = PromptBuilder.fmt(v) }
+                        .font(.caption.monospacedDigit())
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(abs(weight - v) < 0.001 ? Theme.accent : .gray)
+                }
+            }
+            Text(PromptHighlight.attributed(PromptBuilder.weighted(ChipText.en(item), weight)))
+                .font(.caption.monospaced())
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button { onEdit() } label: { Label("편집", systemImage: "pencil") }
+                Spacer()
+                Button(role: .destructive) { onDelete() } label: { Label("삭제", systemImage: "trash") }
+            }
+            .font(.subheadline)
+        }
+        .padding(16)
+        .frame(width: 320)
+        .onAppear { text = PromptBuilder.fmt(weight) }
+        .onChange(of: weight) { if !typing { text = PromptBuilder.fmt(weight) } }
+        .onChange(of: text) {
+            guard typing else { return }
+            let t = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+            if let v = Double(t) { weight = min(5, max(-5, v)) }
+        }
+        .onChange(of: typing) { if !typing { text = PromptBuilder.fmt(weight) } }
     }
 }
 

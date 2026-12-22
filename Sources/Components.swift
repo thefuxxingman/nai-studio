@@ -111,6 +111,9 @@ struct TagChip: View {
         let w = abs(weight - 1) > 0.001 ? "×" + PromptBuilder.fmt(weight) : ""
         let sub = [ko, w].filter { !$0.isEmpty }.joined(separator: " ")
         Chip(text: ChipText.en(item), sub: sub, on: on, small: small)
+            .overlay {
+                if !w.isEmpty { Capsule().stroke(WeightColor.color(weight).opacity(1), lineWidth: small ? 1.5 : 2) }
+            }
     }
 }
 
@@ -170,18 +173,178 @@ extension View {
     }
 }
 
-/// 프롬프트 입력 칸 (여러 줄, 고정폭 글꼴, 자동 수정 끔)
+// MARK: 강도 하이라이트 (NAI처럼 1.2::태그:: 안쪽 글자 배경을 강도에 따라 칠한다)
+
+enum WeightColor {
+    /// 1보다 크면 주황, 1보다 작으면 파랑, 음수면 빨강. 1에서 멀수록 진하게
+    static func ui(_ w: Double) -> UIColor {
+        if w < 0 { return UIColor.systemRed.withAlphaComponent(min(0.55, 0.22 + 0.08 * abs(w))) }
+        if w >= 1 { return UIColor.systemOrange.withAlphaComponent(min(0.6, 0.12 + 0.2 * (w - 1))) }
+        return UIColor.systemBlue.withAlphaComponent(min(0.55, 0.15 + 0.4 * (1 - w)))
+    }
+
+    static func color(_ w: Double) -> Color { Color(uiColor: ui(w)) }
+}
+
+enum PromptHighlight {
+    static let weightRE = try? NSRegularExpression(pattern: #"(-?\d+(?:\.\d+)?)::(.*?)::"#, options: [.dotMatchesLineSeparators])
+
+    /// (가중치 전체 범위, 안쪽 범위, 강도)
+    static func spans(_ s: String) -> [(NSRange, NSRange, Double)] {
+        guard let re = weightRE else { return [] }
+        let ns = s as NSString
+        return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in
+            (m.range, m.range(at: 2), Double(ns.substring(with: m.range(at: 1))) ?? 1)
+        }
+    }
+
+    @MainActor
+    static func apply(_ ts: NSTextStorage, font: UIFont) {
+        let full = NSRange(location: 0, length: ts.length)
+        ts.beginEditing()
+        ts.setAttributes([.font: font, .foregroundColor: UIColor.label], range: full)
+        for (all, inner, w) in spans(ts.string) {
+            let col = WeightColor.ui(w)
+            ts.addAttribute(.backgroundColor, value: col, range: inner)
+            let pre = NSRange(location: all.location, length: inner.location - all.location)
+            let suf = NSRange(location: NSMaxRange(inner), length: NSMaxRange(all) - NSMaxRange(inner))
+            for r in [pre, suf] where r.length > 0 {
+                ts.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: r)
+                ts.addAttribute(.backgroundColor, value: col.withAlphaComponent(col.cgColor.alpha * 0.45), range: r)
+            }
+        }
+        ts.endEditing()
+    }
+
+    /// 미리보기용 (SwiftUI Text가 그리는 SwiftUI 속성으로)
+    static func attributed(_ s: String) -> AttributedString {
+        var a = AttributedString(s)
+        for (all, inner, w) in spans(s) {
+            if let r = Range(inner, in: a) { a[r].backgroundColor = WeightColor.color(w) }
+            let pre = NSRange(location: all.location, length: inner.location - all.location)
+            let suf = NSRange(location: NSMaxRange(inner), length: NSMaxRange(all) - NSMaxRange(inner))
+            for x in [pre, suf] where x.length > 0 {
+                if let r = Range(x, in: a) { a[r].foregroundColor = .secondary }
+            }
+        }
+        return a
+    }
+}
+
+/// 프롬프트 입력 칸: 여러 줄, 고정폭 글꼴, 자동 수정 끔, 강도 하이라이트, 키보드 위 '완료'
 struct PromptField: View {
     let placeholder: String
     @Binding var text: String
     var lines: ClosedRange<Int> = 3...16
 
     var body: some View {
-        TextField(placeholder, text: $text, axis: .vertical)
-            .font(.callout.monospaced())
-            .lineLimit(lines)
-            .autocorrectionDisabled()
-            .textInputAutocapitalization(.never)
+        HighlightTextView(text: $text, placeholder: placeholder, lines: lines)
+    }
+}
+
+final class PromptTextView: UITextView {
+    let placeholderLabel = UILabel()
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        placeholderLabel.font = HighlightTextView.font
+        placeholderLabel.textColor = .placeholderText
+        placeholderLabel.numberOfLines = 0
+        addSubview(placeholderLabel)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let x = textContainer.lineFragmentPadding + textContainerInset.left
+        let w = max(0, bounds.width - x - textContainerInset.right)
+        let h = placeholderLabel.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
+        placeholderLabel.frame = CGRect(x: x, y: textContainerInset.top, width: w, height: h)
+    }
+}
+
+struct HighlightTextView: UIViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let lines: ClosedRange<Int>
+
+    static let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> PromptTextView {
+        let tv = PromptTextView()
+        tv.delegate = context.coordinator
+        tv.font = Self.font
+        tv.backgroundColor = .clear
+        tv.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+        tv.textContainer.lineFragmentPadding = 0
+        tv.autocorrectionType = .no
+        tv.autocapitalizationType = .none
+        tv.spellCheckingType = .no
+        tv.smartQuotesType = .no
+        tv.smartDashesType = .no
+        tv.smartInsertDeleteType = .no
+        tv.isScrollEnabled = false
+        tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        let done = UIBarButtonItem(primaryAction: UIAction(title: "완료") { [weak tv] _ in _ = tv?.resignFirstResponder() })
+        done.style = .done
+        bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
+        bar.sizeToFit()
+        tv.inputAccessoryView = bar
+        tv.placeholderLabel.text = placeholder
+        tv.text = text
+        tv.placeholderLabel.isHidden = !text.isEmpty
+        context.coordinator.highlight(tv)
+        return tv
+    }
+
+    func updateUIView(_ tv: PromptTextView, context: Context) {
+        context.coordinator.parent = self
+        tv.placeholderLabel.text = placeholder
+        if tv.text != text && tv.markedTextRange == nil {
+            tv.text = text
+            context.coordinator.highlight(tv)
+        }
+        tv.placeholderLabel.isHidden = !text.isEmpty
+    }
+
+    /// 폭에 맞춰 줄 수만큼 높이를 정한다 (최대 줄을 넘으면 안에서 스크롤)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView tv: PromptTextView, context: Context) -> CGSize? {
+        let w = proposal.width ?? 320
+        guard w > 0, w.isFinite else { return nil }
+        let fit = tv.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
+        let lh = Self.font.lineHeight
+        let ins = tv.textContainerInset.top + tv.textContainerInset.bottom
+        let minH = ceil(lh * CGFloat(lines.lowerBound) + ins)
+        let maxH = ceil(lh * CGFloat(lines.upperBound) + ins)
+        let scroll = fit > maxH
+        if tv.isScrollEnabled != scroll { tv.isScrollEnabled = scroll }
+        return CGSize(width: w, height: min(max(ceil(fit), minH), maxH))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: HighlightTextView
+
+        init(_ p: HighlightTextView) { parent = p }
+
+        func highlight(_ tv: UITextView) {
+            // 한글 조합 중에는 건드리지 않는다
+            guard tv.markedTextRange == nil else { return }
+            PromptHighlight.apply(tv.textStorage, font: HighlightTextView.font)
+            tv.typingAttributes = [.font: HighlightTextView.font, .foregroundColor: UIColor.label]
+        }
+
+        func textViewDidChange(_ tv: UITextView) {
+            (tv as? PromptTextView)?.placeholderLabel.isHidden = !tv.text.isEmpty
+            highlight(tv)
+            if parent.text != tv.text { parent.text = tv.text }
+            tv.invalidateIntrinsicContentSize()
+        }
     }
 }
 
@@ -209,7 +372,7 @@ struct TextBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption.bold()).foregroundStyle(.secondary)
-            Text(text.isEmpty ? "—" : text)
+            Text(text.isEmpty ? AttributedString("—") : PromptHighlight.attributed(text))
                 .font(.callout.monospaced())
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -221,4 +384,135 @@ struct TextBlock: View {
 
 func byteText(_ n: Int) -> String {
     ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
+}
+
+// MARK: 드래그로 여러 장 고르기 (사진 앱처럼)
+
+/// 칸 위치 보관 (바뀌어도 화면을 다시 그리지 않게 참조 타입)
+final class FrameBox {
+    var map: [String: CGRect] = [:]
+}
+
+/// 선택 모드에서: 옆으로 끌기 시작하면 선택, 위아래로 시작하면 스크롤.
+/// 선택 중에 손가락이 화면 위·아래 끝에 가면 저절로 스크롤한다
+struct DragSelectGesture: UIGestureRecognizerRepresentable {
+    var enabled: Bool
+    /// 이 이름의 좌표계(그리드)에서의 손가락 위치
+    var space: String
+    var onBegin: (CGPoint) -> Void
+    var onMove: (CGPoint) -> Void
+    var onEnd: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(self) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer()
+        g.maximumNumberOfTouches = 1
+        g.delegate = context.coordinator
+        return g
+    }
+
+    func updateUIGestureRecognizer(_ g: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        let c = context.coordinator
+        c.parent = self
+        let p = context.converter.location(in: .named(space))
+        switch g.state {
+        case .began:
+            c.begin(g, at: p)
+            onBegin(p)
+        case .changed:
+            c.track(g, at: p)
+            onMove(p)
+        default:
+            c.stop()
+            onEnd()
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: DragSelectGesture
+        private weak var scroll: UIScrollView?
+        private weak var gesture: UIPanGestureRecognizer?
+        private var link: CADisplayLink?
+        private var lastPoint: CGPoint = .zero
+        private var lastOffset: CGFloat = 0
+        private var last: CFTimeInterval = 0
+
+        init(_ p: DragSelectGesture) { parent = p }
+
+        /// 세로로 스크롤하는 스크롤 뷰 (가로 필터 막대 같은 건 건너뜀)
+        private func vertical(from v: UIView?) -> UIScrollView? {
+            var x = v
+            while let s = x {
+                if let sv = s as? UIScrollView, sv.isScrollEnabled, sv.contentSize.width <= sv.bounds.width + 1 { return sv }
+                x = s.superview
+            }
+            return nil
+        }
+
+        /// 제스처가 붙은 곳 위쪽에서 찾고, 없으면 손가락 아래 뷰에서 찾는다
+        private func findScroll(_ g: UIGestureRecognizer) -> UIScrollView? {
+            if let sv = vertical(from: g.view?.superview) { return sv }
+            guard let win = g.view?.window else { return nil }
+            return vertical(from: win.hitTest(g.location(in: win), with: nil))
+        }
+
+        func begin(_ g: UIPanGestureRecognizer, at p: CGPoint) {
+            gesture = g
+            scroll = findScroll(g)
+            track(g, at: p)
+            let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            l.add(to: .main, forMode: .common)
+            link = l
+            last = 0
+        }
+
+        func track(_ g: UIPanGestureRecognizer, at p: CGPoint) {
+            lastPoint = p
+            lastOffset = scroll?.contentOffset.y ?? 0
+        }
+
+        func stop() {
+            link?.invalidate()
+            link = nil
+        }
+
+        /// 손가락이 위·아래 끝 70pt 안에 있으면 그만큼 빠르게 스크롤하고, 스크롤된 만큼 선택을 이어간다
+        @objc private func tick(_ l: CADisplayLink) {
+            guard let sv = scroll, let g = gesture else { return }
+            let dt = last == 0 ? 1.0 / 60 : min(0.05, l.timestamp - last)
+            last = l.timestamp
+            let y = g.location(in: sv).y - sv.contentOffset.y
+            let top = sv.adjustedContentInset.top, bottom = sv.bounds.height - sv.adjustedContentInset.bottom
+            let edge: CGFloat = 70
+            var speed: CGFloat = 0
+            if y < top + edge { speed = -min(1, (top + edge - y) / edge) * 900 }
+            if y > bottom - edge { speed = min(1, (y - (bottom - edge)) / edge) * 900 }
+            guard speed != 0 else { return }
+            let minY = -sv.adjustedContentInset.top
+            let maxY = max(minY, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+            let ny = min(max(sv.contentOffset.y + speed * CGFloat(dt), minY), maxY)
+            guard abs(ny - sv.contentOffset.y) > 0.1 else { return }
+            sv.contentOffset.y = ny
+            let p = CGPoint(x: lastPoint.x, y: lastPoint.y + (ny - lastOffset))
+            parent.onMove(p)
+        }
+
+        /// 옆으로 끌 때만 시작 (위아래면 스크롤에 양보)
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard parent.enabled, let pan = g as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view)
+            return abs(v.x) > abs(v.y) * 1.2
+        }
+
+        /// 선택 모드에서는 스크롤이 이 제스처의 실패를 기다린다 (먼저 방향을 보고 정함)
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            parent.enabled && other.view is UIScrollView && other is UIPanGestureRecognizer
+        }
+    }
 }
