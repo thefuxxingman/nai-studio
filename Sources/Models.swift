@@ -378,6 +378,8 @@ struct GenSettings: Codable, Hashable {
     var fixedSeed: Int?
     /// 인페인트 강도 (NAI 기본 1 = 칠한 곳을 완전히 새로)
     var inpaintStrength = 1.0
+    /// 앱을 나가도 연속 생성 계속 (iOS 26 계속 처리 작업)
+    var background = true
 
     init() {}
 
@@ -407,6 +409,7 @@ struct GenSettings: Codable, Hashable {
         autoDelete = c.v(.autoDelete, d.autoDelete)
         fixedSeed = c.v(.fixedSeed, nil as Int?)
         inpaintStrength = c.v(.inpaintStrength, d.inpaintStrength)
+        background = c.v(.background, d.background)
         // build-9의 기본값 0.8은 NAI 기본(1)이 아니어서 1로 바꾼다
         if abs(inpaintStrength - 0.8) < 0.0001 { inpaintStrength = 1.0 }
         pace = c.v(.pace, "")

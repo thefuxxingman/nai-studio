@@ -61,10 +61,15 @@ struct GenSettingsForm: View {
                     Stepper("\(s.batch)장마다 새 조합", value: $store.lib.settings.batch, in: 2...50)
                 }
                 Stepper("총 \(s.total)장 후 멈춤", value: $store.lib.settings.total, in: 1...500, step: 5)
+                Toggle("앱을 나가도 계속", isOn: $store.lib.settings.background)
+                    .disabled(!BackgroundRun.supported)
             } header: {
                 Text("연속 생성")
             } footer: {
-                Text(s.mode == "repeat" ? "같은 조합으로 \(s.batch)장씩 뽑고 다음 조합으로 넘어가요" : "장마다 🎲를 새로 굴려요")
+                Text((s.mode == "repeat" ? "같은 조합으로 \(s.batch)장씩 뽑고 다음 조합으로 넘어가요" : "장마다 🎲를 새로 굴려요")
+                     + (BackgroundRun.supported
+                        ? "\n\n앱을 나가도 계속: 다른 앱이나 PiP를 보는 동안에도 생성해요. 진행 상황은 잠금 화면·다이내믹 아일랜드에 뜨고 거기서 멈출 수도 있어요. iOS가 상황에 따라 중간에 멈출 수 있고(그러면 알림이 와요), 화면을 잠그면 멈출 수 있어요. 앱 전환기에서 앱을 위로 밀어 닫으면 끝나요"
+                        : "\n\n앱을 나가도 계속은 iOS 26부터 돼요"))
             }
 
             Section {
@@ -86,7 +91,7 @@ struct GenSettingsForm: View {
             } header: {
                 Text("쉬는 간격")
             } footer: {
-                Text("장마다 \(Int(s.delayMin))~\(Int(s.delayMax))초 사이 무작위로 쉬고, \(s.breakEveryMin)~\(s.breakEveryMax)장마다 \(Int(s.breakMin / 60))~\(Int((s.breakMax / 60).rounded(.up)))분 길게 쉬어요. Anlas가 줄거나 Opus 할당량이 바닥나면 바로 멈추고, 앱이 화면에 떠 있을 때만 이어져요")
+                Text("장마다 \(Int(s.delayMin))~\(Int(s.delayMax))초 사이 무작위로 쉬고, \(s.breakEveryMin)~\(s.breakEveryMax)장마다 \(Int(s.breakMin / 60))~\(Int((s.breakMax / 60).rounded(.up)))분 길게 쉬어요. Anlas가 줄거나 Opus 할당량이 바닥나면 바로 멈춰요")
             }
         }
         .navigationTitle("생성 설정")

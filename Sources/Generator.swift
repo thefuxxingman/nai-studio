@@ -259,7 +259,7 @@ final class Generator {
     }
 
     private func waitActive() async {
-        while UIApplication.shared.applicationState != .active {
+        while UIApplication.shared.applicationState != .active && !BackgroundRun.shared.active {
             try? await Task.sleep(for: .seconds(1))
         }
     }
@@ -274,6 +274,20 @@ final class Generator {
         nextAt = nil
     }
 
+    /// 백그라운드 Live Activity에 띄울 문구
+    private func bgStatus() -> (Int, Int, String) {
+        let text: String
+        if busy {
+            text = "\(loopCount + 1)번째 장 생성 중"
+        } else if let at = nextAt {
+            let s = max(0, Int(at.timeIntervalSinceNow.rounded()))
+            text = s >= 60 ? "다음 장까지 \(s / 60)분 \(s % 60)초" : "다음 장까지 \(s)초"
+        } else {
+            text = "준비 중"
+        }
+        return (loopCount, settings.total, text)
+    }
+
     private func rnd(_ a: Double, _ b: Double) -> Double { Double.random(in: min(a, b)...max(a, b)) }
 
     private func loop() async {
@@ -284,6 +298,16 @@ final class Generator {
         var why = "완료"
         var sinceBreak = 0
         var nextBreak = Int(rnd(Double(settings.breakEveryMin), Double(settings.breakEveryMax)).rounded())
+        if settings.background && BackgroundRun.supported {
+            BackgroundRun.askNotify()
+            BackgroundRun.shared.info = { [weak self] in self?.bgStatus() ?? (0, 1, "") }
+            BackgroundRun.shared.onExpire = { [weak self] in
+                guard let self, self.running else { return }
+                self.stopRequested = true
+                BackgroundRun.notify("연속 생성이 멈췄어요", "백그라운드 작업이 끝났어요 (\(self.loopCount)장). 앱에서 다시 시작할 수 있어요")
+            }
+            if let err = BackgroundRun.shared.begin() { message = err }
+        }
         await refreshAccount()
         var anlas0: Int? = anlas
 
@@ -306,6 +330,7 @@ final class Generator {
                 }
             }
             loopCount += 1
+            BackgroundRun.shared.imageDone()
             sinceBreak += 1
             await refreshAccount()
             if let a = anlas {
@@ -326,9 +351,12 @@ final class Generator {
             await nap(wait)
         }
         if stopRequested { why = "정지함" }
+        let wasBG = BackgroundRun.shared.active
+        BackgroundRun.shared.finish(success: true)
         running = false
         nextAt = nil
         UIApplication.shared.isIdleTimerDisabled = false
         message = "연속 생성 종료: \(why) (\(loopCount)장)"
+        if wasBG { BackgroundRun.notify("연속 생성 끝", "\(why) (\(loopCount)장)") }
     }
 }

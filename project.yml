@@ -26,6 +26,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        BGTaskSchedulerPermittedIdentifiers: ["com.besturz.naistudio.*"]
+        UIBackgroundModes: [processing]
         NSPhotoLibraryUsageDescription: 생성한 이미지를 'NAI Studio' 앨범에 저장합니다.
         NSPhotoLibraryAddUsageDescription: 생성한 이미지를 사진 앱에 저장합니다.
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
