@@ -444,35 +444,34 @@ struct PromptView: View {
 
     // MARK: 메인
 
+    private func modePicker(_ raw: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        Picker("보기", selection: Binding(get: { raw }, set: { v in if v != raw { set(v) } })) {
+            Text("태그 그룹").tag(false)
+            Text("Raw").tag(true)
+        }
+        .pickerStyle(.segmented)
+    }
+
     @ViewBuilder
     private func mainSection() -> some View {
         @Bindable var store = store
         let raw = store.lib.recipe.mainRaw
-        HStack(spacing: 8) {
-            header("main") {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("메인 프롬프트").font(.headline)
-                        if !open.contains("main") {
-                            Text(countSummary).font(.caption).foregroundStyle(.secondary)
-                        }
+        header("main") {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("메인 프롬프트").font(.headline)
+                    if !open.contains("main") {
+                        Text(countSummary).font(.caption).foregroundStyle(.secondary)
                     }
-                    if raw { RawBadge() }
                 }
+                if raw { RawBadge() }
             }
-            Menu {
-                Button { setMainRaw(!raw) } label: {
-                    Label(raw ? "태그 그룹으로 보기" : "Raw로 보기 (전체를 텍스트로)", systemImage: raw ? "square.grid.2x2" : "text.alignleft")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
         }
         if store.lib.rp.on {
             Text("🎲 랜덤 프리셋으로 생성 중이라 지금은 이 편집 내용이 쓰이지 않아요").font(.caption).foregroundStyle(.orange)
         }
         if open.contains("main") {
+            modePicker(raw) { setMainRaw($0) }
             PromptField(placeholder: raw ? "메인 프롬프트 전체" : "1girl, 1boy, 퀄리티·화풍 태그 …", text: $store.lib.recipe.main)
             if !raw {
                 groupRows(.main, [.main, .mainEnd])
@@ -512,59 +511,60 @@ struct PromptView: View {
             return (r.gender, r.name ?? "캐릭터 \(i + 1)")
         }
         let names = s.charPicks.compactMap { id in store.lib.chars.first { $0.id == id } }.map { $0.name.isEmpty ? $0.tag : $0.name }
-        if s.charMode == .off || names.isEmpty { return (s.gender, "이름 없음") }
+        if s.charMode == .off || names.isEmpty { return (s.gender, "캐릭터 \(i + 1)") }
         if names.count == 1 || s.charMode == .use { return (s.gender, names[0]) }
         return (s.gender, "🎲 " + names.joined(separator: "·"))
     }
 
-    private static let genderCycle = ["girl", "boy", "other", ""]
+    private static func posLabel(_ pos: String) -> String {
+        guard let p = PromptBuilder.parsePos(pos) else { return "AI 선택" }
+        return "위치 \(PosGrid.name(p.0, p.1))"
+    }
 
     @ViewBuilder
     private func charSection(_ i: Int, _ s: Slot) -> some View {
         let key = "char-\(s.id)"
         let d = display(s, i)
-        HStack(spacing: 8) {
-            // 성별: 탭하면 바뀜 (Raw면 텍스트 첫 단어라 고정)
-            Button {
-                let c = Self.genderCycle
-                let k = c.firstIndex(of: s.gender) ?? 0
-                if let si = store.slotIndex(s.id) { store.lib.recipe.slots[si].gender = c[(k + 1) % c.count] }
-            } label: {
+        header(key) {
+            HStack(spacing: 8) {
                 GenderMark(gender: d.gender)
+                Text(d.name).font(.headline).lineLimit(1)
+                if s.raw { RawBadge() }
             }
-            .buttonStyle(.borderless)
-            .disabled(s.raw)
-            // 이름: 탭하면 이름·위치·UC
-            Button { slotSheet = IDBox(id: s.id) } label: {
-                HStack(spacing: 4) {
-                    Text(d.name).font(.headline).lineLimit(1).foregroundStyle(Color.primary)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.tertiary)
-                }
-            }
-            .buttonStyle(.borderless)
-            if s.raw { RawBadge() }
-            header(key) { Text("캐릭터 \(i + 1)").font(.caption).foregroundStyle(.secondary) }
-            Menu {
-                Button { setSlotRaw(s.id, !s.raw) } label: {
-                    Label(s.raw ? "태그 그룹으로 보기" : "Raw로 보기 (전체를 텍스트로)", systemImage: s.raw ? "square.grid.2x2" : "text.alignleft")
-                }
-                Button { slotSheet = IDBox(id: s.id) } label: { Label("이름 · 위치 · UC", systemImage: "person.text.rectangle") }
-                Button(role: .destructive) { store.lib.recipe.slots.removeAll { $0.id == s.id } } label: { Label("이 캐릭터 칸 삭제", systemImage: "trash") }
-            } label: {
-                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
         }
         .swipeActions {
             Button("삭제", role: .destructive) { store.lib.recipe.slots.removeAll { $0.id == s.id } }
         }
         if open.contains(key) {
+            modePicker(s.raw) { setSlotRaw(s.id, $0) }
             if s.raw {
                 PromptField(placeholder: "girl, 캐릭터 이름, 옷차림, 표정, 자세 …", text: slotBinding(s.id, \.extra, ""), lines: 3...20)
+                slotButton(s, title: "위치 · UC")
             } else {
+                Picker("성별", selection: slotBinding(s.id, \.gender, "")) {
+                    Text("♀ girl").tag("girl")
+                    Text("♂ boy").tag("boy")
+                    Text("other").tag("other")
+                    Text("없음").tag("")
+                }
+                .pickerStyle(.segmented)
+                slotButton(s, title: "이름 · 위치 · UC")
                 groupRows(.slot(s.id), [.char])
                 addRow(.slot(s.id), [.char])
                 PromptField(placeholder: "그 밖의 태그 (태그 그룹 뒤에 붙어요)", text: slotBinding(s.id, \.extra, ""), lines: 2...14)
+            }
+        }
+    }
+
+    private func slotButton(_ s: Slot, title: String) -> some View {
+        Button { slotSheet = IDBox(id: s.id) } label: {
+            HStack {
+                Text(title).foregroundStyle(Color.primary)
+                Spacer()
+                let name = s.raw ? "" : (s.charMode == .off || s.charPicks.isEmpty ? "이름 없음" : (s.charPicks.count > 1 && s.charMode != .use ? "🎲 \(s.charPicks.count)명" : "이름 있음"))
+                Text([name, Self.posLabel(s.pos)].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(s.pos.isEmpty ? Color.secondary : Theme.accent)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
         }
     }
@@ -846,12 +846,6 @@ struct SlotEditor: View {
     let slotID: String
     @State private var query = ""
 
-    private static let positions: [(String, String)] = [
-        ("", "AI 선택"), ("0.3,0.5", "왼쪽"), ("0.5,0.5", "가운데"), ("0.7,0.5", "오른쪽"),
-        ("0.5,0.3", "위"), ("0.5,0.7", "아래"), ("0.3,0.3", "왼쪽 위"), ("0.7,0.3", "오른쪽 위"),
-        ("0.3,0.7", "왼쪽 아래"), ("0.7,0.7", "오른쪽 아래"),
-    ]
-
     private var slot: Slot? { store.lib.recipe.slots.first { $0.id == slotID } }
 
     private func b<T>(_ kp: WritableKeyPath<Slot, T>, _ fallback: T) -> Binding<T> {
@@ -919,11 +913,11 @@ struct SlotEditor: View {
                     }
 
                     Section {
-                        Picker("위치", selection: b(\.pos, "")) {
-                            ForEach(Self.positions.indices, id: \.self) { i in Text(Self.positions[i].1).tag(Self.positions[i].0) }
-                        }
+                        PosGrid(pos: b(\.pos, ""))
+                    } header: {
+                        Text("위치")
                     } footer: {
-                        Text("화면 어디쯤에 둘지 (AI 선택이면 알아서)")
+                        Text("NAI처럼 5×5 칸 중에서 골라요. 'AI 선택'이면 모델이 알아서 둬요. 한 캐릭터라도 위치를 정하면 나머지 캐릭터는 가운데로 가요")
                     }
 
                     Section("캐릭터 UC (이 캐릭터만의 네거티브)") {

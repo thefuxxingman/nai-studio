@@ -92,6 +92,7 @@ struct RandomSectionBody: View {
         @Bindable var store = store
         let lib = store.lib
         let nPreset = lib.presets.filter(\.inRandom).count
+        Text("랜덤 프리셋").font(.caption.bold()).foregroundStyle(.secondary)
         Toggle(isOn: $store.lib.rp.on) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("랜덤 프리셋으로 생성")
@@ -108,6 +109,11 @@ struct RandomSectionBody: View {
             }
         }
 
+        VStack(alignment: .leading, spacing: 2) {
+            Text("내 편집의 🎲").font(.caption.bold()).foregroundStyle(.secondary)
+            Text(lib.rp.on ? "랜덤 프리셋이 켜져 있어서 지금은 아래가 쓰이지 않아요" : "위 메인·캐릭터 칸으로 생성할 때 쓰여요 (랜덤 프리셋과는 따로)")
+                .font(.caption2).foregroundStyle(lib.rp.on ? Color.orange : Color.secondary)
+        }
         ForEach(lib.recipe.sets) { set in
             Button { openSet(set.id) } label: {
                 HStack(alignment: .firstTextBaseline) {
@@ -148,7 +154,7 @@ struct RandomSectionBody: View {
             if !s.raw && (s.charMode == .random || s.charMode == .cycle) && s.charPicks.count > 1 {
                 Button { openSlot(s.id) } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("캐릭터 \(i + 1) · 이름").foregroundStyle(Color.primary)
+                        Text("캐릭터 \(i + 1) · 이름 (내 편집)").foregroundStyle(Color.primary)
                         Text("🎲 " + s.charPicks.compactMap { id in lib.chars.first { $0.id == id }?.name }.joined(separator: " / "))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
@@ -616,6 +622,7 @@ struct RandomPresetsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var photos: [PhotosPickerItem] = []
     @State private var working: String?
+    @State private var confirmPos = false
 
     private func poolBinding<T>(_ id: String, _ kp: WritableKeyPath<PoolEntry, T>, _ fallback: T) -> Binding<T> {
         Binding(
@@ -674,6 +681,11 @@ struct RandomPresetsView: View {
                     PhotosPicker(selection: $photos, maxSelectionCount: 50, matching: .images) {
                         Label("사진으로 프리셋 만들기 (여러 장)", systemImage: "photo.stack")
                     }
+                    if store.lib.presets.contains(where: { $0.recipe.slots.contains { !$0.pos.isEmpty } }) {
+                        Button { confirmPos = true } label: {
+                            Label("프리셋 캐릭터 위치를 모두 AI 선택으로", systemImage: "scope")
+                        }
+                    }
                     if let working { Text(working).font(.caption).foregroundStyle(.secondary) }
                 } header: {
                     Text("프리셋 (켠 것만 돌려요)")
@@ -729,6 +741,20 @@ struct RandomPresetsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .keyboardDone()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
+            .confirmationDialog("모든 프리셋의 캐릭터 위치를 AI 선택으로 바꿀까요?", isPresented: $confirmPos, titleVisibility: .visible) {
+                Button("바꾸기") {
+                    var n = 0
+                    for i in store.lib.presets.indices {
+                        for k in store.lib.presets[i].recipe.slots.indices where !store.lib.presets[i].recipe.slots[k].pos.isEmpty {
+                            store.lib.presets[i].recipe.slots[k].pos = ""
+                            n += 1
+                        }
+                    }
+                    gen.message = "캐릭터 칸 \(n)개를 AI 선택으로 바꿨어요"
+                }
+            } message: {
+                Text("예전 버전으로 가져온 프리셋은 위치를 직접 지정하지 않은 그림도 좌표가 들어가 있을 수 있어요")
+            }
             .onChange(of: photos) {
                 let items = photos
                 guard !items.isEmpty else { return }

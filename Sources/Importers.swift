@@ -45,12 +45,13 @@ enum PNGMeta {
         let neg = (v4n?["base_caption"] as? String) ?? (j["uc"] as? String) ?? ""
         let caps = (v4?["char_captions"] as? [[String: Any]]) ?? []
         let ncaps = (v4n?["char_captions"] as? [[String: Any]]) ?? []
+        // NAI는 '위치 직접 지정'을 끈 그림에도 좌표를 남긴다. 켰을 때(use_coords)만 위치로 가져오고, 아니면 AI 선택
+        let useCoords = ((j["v4_prompt"] as? [String: Any])?["use_coords"] as? Bool) ?? false
         var chars: [ImportedChar] = []
         for (i, c) in caps.enumerated() {
             var pos = ""
-            if let centers = c["centers"] as? [[String: Any]], let ce = centers.first,
-               let x = (ce["x"] as? NSNumber)?.doubleValue, let y = (ce["y"] as? NSNumber)?.doubleValue,
-               abs(x - 0.5) > 0.01 || abs(y - 0.5) > 0.01 {
+            if useCoords, let centers = c["centers"] as? [[String: Any]], let ce = centers.first,
+               let x = (ce["x"] as? NSNumber)?.doubleValue, let y = (ce["y"] as? NSNumber)?.doubleValue {
                 pos = "\(x),\(y)"
             }
             chars.append(ImportedChar(prompt: c["char_caption"] as? String ?? "",

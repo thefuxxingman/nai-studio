@@ -535,3 +535,46 @@ struct DragSelectGesture: UIGestureRecognizerRepresentable {
         }
     }
 }
+
+/// 캐릭터 위치: NAI처럼 5×5 칸 (A~E × 1~5) + AI 선택
+struct PosGrid: View {
+    @Binding var pos: String
+    static let vals: [Double] = [0.1, 0.3, 0.5, 0.7, 0.9]
+    static let cols = ["A", "B", "C", "D", "E"]
+
+    static func index(_ v: Double) -> Int? { vals.firstIndex { abs($0 - v) < 0.06 } }
+
+    static func name(_ x: Double, _ y: Double) -> String {
+        if let c = index(x), let r = index(y) { return "\(cols[c])\(r + 1)" }
+        return String(format: "%.2f, %.2f", x, y)
+    }
+
+    var body: some View {
+        let cur = PromptBuilder.parsePos(pos)
+        VStack(alignment: .leading, spacing: 10) {
+            Button { pos = "" } label: {
+                Label("AI 선택", systemImage: cur == nil ? "checkmark.circle.fill" : "circle")
+            }
+            .buttonStyle(.borderless)
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0..<5, id: \.self) { r in
+                    GridRow {
+                        ForEach(0..<5, id: \.self) { c in
+                            let on = cur.map { Self.index($0.0) == c && Self.index($0.1) == r } ?? false
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(on ? Theme.accent : Color(.tertiarySystemFill))
+                                .frame(height: 34)
+                                .overlay(Text("\(Self.cols[c])\(r + 1)").font(.caption2).foregroundStyle(on ? Color.black : Color.secondary))
+                                .contentShape(Rectangle())
+                                .onTapGesture { pos = "\(Self.vals[c]),\(Self.vals[r])" }
+                        }
+                    }
+                }
+            }
+            if let p = cur, Self.index(p.0) == nil || Self.index(p.1) == nil {
+                Text("지금 값: \(Self.name(p.0, p.1)) (칸 밖)").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
