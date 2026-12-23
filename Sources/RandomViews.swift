@@ -623,6 +623,7 @@ struct RandomPresetsView: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var working: String?
     @State private var confirmPos = false
+    @State private var editing: String?
 
     private func poolBinding<T>(_ id: String, _ kp: WritableKeyPath<PoolEntry, T>, _ fallback: T) -> Binding<T> {
         Binding(
@@ -699,6 +700,10 @@ struct RandomPresetsView: View {
                                 }
                             }
                             Spacer()
+                            Button { editing = p.id } label: {
+                                Image(systemName: "square.and.pencil").font(.title3)
+                            }
+                            .buttonStyle(.borderless)
                             Toggle("", isOn: inRandom(p.id)).labelsHidden()
                         }
                         .swipeActions {
@@ -720,7 +725,7 @@ struct RandomPresetsView: View {
                 } header: {
                     Text("프리셋 (켠 것만 돌려요)")
                 } footer: {
-                    Text("NAI에서 만든 원본 PNG여야 해요. 프롬프트는 원문 그대로(Raw) 들어가요. 왼쪽으로 밀면 삭제")
+                    Text("NAI에서 만든 원본 PNG여야 해요. 프롬프트는 원문 그대로(Raw) 들어가요. ✎로 프롬프트를 고치고, 왼쪽으로 밀면 삭제")
                 }
 
                 Section {
@@ -760,16 +765,8 @@ struct RandomPresetsView: View {
                         }
                     }
                     .onDelete { store.lib.rp.pool.remove(atOffsets: $0) }
-                    if store.lib.chars.isEmpty {
-                        Text("목록 탭 › 캐릭터에서 먼저 캐릭터를 추가해 주세요").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Menu {
-                            ForEach(store.lib.chars) { c in
-                                Button(c.name.isEmpty ? c.tag : c.name) { store.lib.rp.pool.append(PoolEntry(char: c.id)) }
-                            }
-                        } label: {
-                            Label("풀에 캐릭터 추가", systemImage: "person.badge.plus")
-                        }
+                    NavigationLink { PoolAddView() } label: {
+                        Label("풀에 캐릭터 추가", systemImage: "person.badge.plus").foregroundStyle(Theme.accent)
                     }
                 } header: {
                     Text("캐릭터 풀")
@@ -779,6 +776,7 @@ struct RandomPresetsView: View {
             }
             .navigationTitle("랜덤 프리셋")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $editing) { id in PresetEditor(presetID: id) }
             .keyboardDone()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
             .confirmationDialog("모든 프리셋의 캐릭터 위치를 AI 선택으로 바꿀까요?", isPresented: $confirmPos, titleVisibility: .visible) {

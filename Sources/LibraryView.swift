@@ -12,6 +12,7 @@ struct LibraryView: View {
     @State private var exportURL: URL?
     @State private var loadPreset: Preset?
     @State private var overwritePreset: Preset?
+    @State private var editPreset: String?
 
     enum ImportMode {
         case png, script, library
@@ -52,6 +53,7 @@ struct LibraryView: View {
                             }
                         }
                         .swipeActions(edge: .leading) {
+                            Button("수정") { editPreset = p.id }.tint(.blue)
                             Button("덮어쓰기") { overwritePreset = p }.tint(.orange)
                             Button(p.inRandom ? "랜덤 빼기" : "랜덤 넣기") {
                                 if let i = store.lib.presets.firstIndex(where: { $0.id == p.id }) { store.lib.presets[i].inRandom.toggle() }
@@ -67,7 +69,7 @@ struct LibraryView: View {
                 } header: {
                     Text("프리셋")
                 } footer: {
-                    Text("탭하면 편집 칸으로 불러와요 (고친 뒤 오른쪽으로 밀어 덮어쓰기). 🎲 표시는 랜덤 프리셋에 들어간 것. 사진으로 여러 개 만들기는 프롬프트 탭 › 🎲 랜덤에서")
+                    Text("탭하면 편집 칸으로 불러와요. 오른쪽으로 밀면 수정(Raw) · 덮어쓰기. 🎲 표시는 랜덤 프리셋에 들어간 것. 사진으로 여러 개 만들기는 프롬프트 탭 › 🎲 랜덤에서")
                 }
 
                 Section {
@@ -94,6 +96,7 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("목록")
+            .navigationDestination(item: $editPreset) { id in PresetEditor(presetID: id) }
             .keyboardDone()
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { exportURL = store.exportFile() }
