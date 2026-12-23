@@ -570,6 +570,52 @@ struct PromptView: View {
     }
 }
 
+/// 정밀 참조 한 줄: 썸네일 · 종류 · 강도 · 같은 옷 유지 · 켜기
+struct RefRow: View {
+    @Environment(Store.self) private var store
+    let id: String
+
+    private func b<T>(_ kp: WritableKeyPath<Reference, T>, _ fallback: T) -> Binding<T> {
+        Binding(
+            get: { store.lib.refs.first { $0.id == id }?[keyPath: kp] ?? fallback },
+            set: { v in if let i = store.lib.refs.firstIndex(where: { $0.id == id }) { store.lib.refs[i][keyPath: kp] = v } }
+        )
+    }
+
+    var body: some View {
+        let r = store.lib.refs.first { $0.id == id } ?? Reference()
+        let v45 = !NAIClient.isV5(store.lib.settings.model)
+        HStack(alignment: .top, spacing: 10) {
+            RefThumb(id: id)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .opacity(r.on ? 1 : 0.4)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Picker("종류", selection: b(\.kind, RefKind.character)) {
+                        ForEach(RefKind.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    Spacer()
+                    Toggle("켜기", isOn: b(\.on, true)).labelsHidden()
+                }
+                HStack(spacing: 6) {
+                    Text("강도 \(PromptBuilder.fmt(r.strength))").font(.caption.monospacedDigit()).frame(width: 58, alignment: .leading)
+                    Slider(value: b(\.strength, 1.0), in: 0...(v45 ? 1 : 5), step: 0.05)
+                }
+                if r.kind.hasOutfitToggle {
+                    Toggle("같은 옷 유지", isOn: b(\.sameOutfit, true)).font(.caption)
+                }
+                if v45 && r.kind == .outfit {
+                    Text("V4.5에서는 의상 참조가 안 돼요 (보내지 않아요)").font(.caption2).foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 struct RawBadge: View {
     var body: some View {
         Text("Raw")
