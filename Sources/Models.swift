@@ -192,6 +192,19 @@ struct PoolEntry: Codable, Hashable, Identifiable {
     var char: String
     var extra: String = ""
     var on: Bool = true
+    /// 이 캐릭터를 넣을 칸의 성별 (girl / boy / other). 성별이 같은 칸에만 들어간다
+    var gender: String = "girl"
+}
+
+extension PoolEntry {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        char = c.v(.char, "")
+        extra = c.v(.extra, "")
+        on = c.v(.on, true)
+        gender = c.v(.gender, "girl")
+    }
 }
 
 struct RandomPresets: Codable, Hashable {
@@ -309,6 +322,8 @@ struct Preset: Codable, Identifiable, Hashable {
     var inRandom: Bool = false
     /// 캐릭터 칸별 원래 캐릭터 이름 태그 (Raw 칸에서 바꿔 넣을 때 쓴다. 없으면 "")
     var swap: [String] = []
+    /// 칸별 📌 고정 (true면 캐릭터 풀로 바꾸지 않음)
+    var keep: [Bool] = []
     var hasThumb: Bool = false
 }
 
@@ -321,6 +336,7 @@ extension Preset {
         gen = c.v(.gen, nil as PresetGen?)
         inRandom = c.v(.inRandom, false)
         swap = c.v(.swap, [])
+        keep = c.v(.keep, [])
         hasThumb = c.v(.hasThumb, false)
     }
 }

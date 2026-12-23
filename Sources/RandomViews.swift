@@ -638,6 +638,37 @@ struct RandomPresetsView: View {
         )
     }
 
+    /// 프리셋의 이름 있는 칸 하나: 탭하면 🎲 바꾸기 ↔ 📌 고정
+    private func slotChip(_ p: Preset, _ i: Int) -> some View {
+        let s = p.recipe.slots[i]
+        let g = PromptBuilder.slotGender(s)
+        let name: String = s.raw
+            ? (i < p.swap.count ? p.swap[i] : "")
+            : s.charPicks.compactMap { id in store.lib.chars.first { $0.id == id }.map { $0.name.isEmpty ? $0.tag : $0.name } }.joined(separator: "/")
+        let kept = i < p.keep.count && p.keep[i]
+        let match = store.lib.rp.pool.contains { $0.on && (g.isEmpty || $0.gender == g) }
+        let swaps = store.lib.rp.swap && !kept && match
+        return Button {
+            guard let pi = store.lib.presets.firstIndex(where: { $0.id == p.id }) else { return }
+            var keep = store.lib.presets[pi].keep
+            while keep.count <= i { keep.append(false) }
+            keep[i].toggle()
+            store.lib.presets[pi].keep = keep
+        } label: {
+            HStack(spacing: 4) {
+                GenderMark(gender: g).font(.caption)
+                Text("\(i + 1) · \(name)").lineLimit(1)
+                Text(swaps ? "🎲 바꿈" : (kept ? "📌 고정" : "📌 그대로"))
+                    .foregroundStyle(swaps ? Theme.accent : Color.secondary)
+                if !kept && !match && store.lib.rp.swap {
+                    Text("(풀에 같은 성별 없음)").foregroundStyle(.tertiary)
+                }
+            }
+            .font(.caption2)
+        }
+        .buttonStyle(.borderless)
+    }
+
     var body: some View {
         @Bindable var store = store
         NavigationStack {
@@ -663,9 +694,8 @@ struct RandomPresetsView: View {
                                 Text(p.name).lineLimit(1)
                                 Text(p.gen.map { "\($0.width)×\($0.height) · \($0.steps)스텝" } ?? "내 편집에서 저장 · 지금 생성 설정")
                                     .font(.caption).foregroundStyle(.secondary)
-                                let names = p.swap.filter { !$0.isEmpty }
-                                if !names.isEmpty {
-                                    Text("바꿀 캐릭터: " + names.joined(separator: ", ")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                ForEach(p.recipe.slots.indices.filter { PromptBuilder.named(p, $0) }, id: \.self) { i in
+                                    slotChip(p, i)
                                 }
                             }
                             Spacer()
@@ -701,7 +731,7 @@ struct RandomPresetsView: View {
                     }
                     .pickerStyle(.segmented)
                 } footer: {
-                    Text("프리셋에서 캐릭터 이름이 있던 칸만 아래 풀의 캐릭터로 바꿔요. 이름 없는 칸(faceless male 등)은 그대로예요")
+                    Text("프리셋에서 이름이 있던 칸을 성별이 같은 풀 캐릭터로 바꿔요. 남캐 칸은 풀에 ♂ 캐릭터가 없으면 그대로예요. 프리셋 아래의 캐릭터 줄을 탭하면 칸마다 🎲 바꿈 / 📌 고정을 정할 수 있어요")
                 }
 
                 Section {
@@ -709,6 +739,16 @@ struct RandomPresetsView: View {
                         let c = store.lib.chars.first { $0.id == e.char }
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
+                                Button {
+                                    let order = ["girl", "boy", "other"]
+                                    let cur = order.firstIndex(of: e.gender) ?? 0
+                                    if let pi = store.lib.rp.pool.firstIndex(where: { $0.id == e.id }) {
+                                        store.lib.rp.pool[pi].gender = order[(cur + 1) % order.count]
+                                    }
+                                } label: {
+                                    GenderMark(gender: e.gender)
+                                }
+                                .buttonStyle(.borderless)
                                 Text(c.map { $0.name.isEmpty ? $0.tag : $0.name } ?? "(지운 캐릭터)")
                                 Spacer()
                                 Toggle("", isOn: poolBinding(e.id, \.on, true)).labelsHidden()
@@ -734,7 +774,7 @@ struct RandomPresetsView: View {
                 } header: {
                     Text("캐릭터 풀")
                 } footer: {
-                    Text("같은 캐릭터를 태그만 다르게 여러 번 넣어도 돼요 (예: 기본 / + cardigan)")
+                    Text("♀ 표시를 탭하면 성별이 바뀌어요 (♀ → ♂ → ⚥). 같은 캐릭터를 태그만 다르게 여러 번 넣어도 돼요 (예: 기본 / + cardigan)")
                 }
             }
             .navigationTitle("랜덤 프리셋")

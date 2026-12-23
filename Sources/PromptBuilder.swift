@@ -319,43 +319,80 @@ enum PromptBuilder {
             lib.chars.first { $0.id == e.char }.map { (e, $0) }
         }
         guard lib.rp.swap, !pool.isEmpty else { return (p, rc) }
-        var order = Array(pool.indices)
-        if lib.rp.poolDraw == .cycle {
-            let start = cycle["pool"] ?? 0
-            order = pool.indices.map { (start + $0) % pool.count }
-        } else {
-            order.shuffle()
-        }
+        let start = cycle["pool"] ?? 0
+        var orders: [String: [Int]] = [:]
+        var taken: Set<Int> = []
         var k = 0
         for i in rc.slots.indices {
             let s = rc.slots[i]
-            let orig = i < p.swap.count ? p.swap[i] : ""
-            let named = s.raw ? !orig.isEmpty : (s.charMode != .off && !s.charPicks.isEmpty)
-            guard named else { continue }
-            let (e, c) = pool[order[k % pool.count]]
-            k += 1
+            guard swappable(p, i) else { continue }
+            let g = slotGender(s)
+            let key = g.isEmpty ? "*" : g
+            if orders[key] == nil {
+                var idx = pool.indices.filter { g.isEmpty || pool[$0].0.gender == g }
+                if lib.rp.poolDraw == .cycle {
+                    if !idx.isEmpty {
+                        let st = start % idx.count
+                        idx = Array(idx[st...]) + Array(idx[..<st])
+                    }
+                } else {
+                    idx.shuffle()
+                }
+                orders[key] = idx
+            }
+            let idx = orders[key] ?? []
+            guard let pick = idx.first(where: { !taken.contains($0) }) ?? idx.first else { continue }
+            let (e, c) = pool[pick]
             let insert = [c.tag, c.extra, e.extra].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
             if s.raw {
-                let key = normTag(orig)
+                let orig = i < p.swap.count ? p.swap[i] : ""
+                let want = normTag(orig)
                 var done = false
                 let out = units(s.extra).map { u -> String in
-                    if !done && normTag(u.weight == nil ? u.raw : u.text) == key {
+                    if !done && normTag(u.weight == nil ? u.raw : u.text) == want {
                         done = true
                         return insert
                     }
                     return u.raw
                 }
-                rc.slots[i].extra = done ? out.joined(separator: ", ") : s.extra
+                guard done else { continue }
+                rc.slots[i].extra = out.joined(separator: ", ")
             } else {
                 rc.slots[i].charPicks = [c.id]
                 rc.slots[i].charMode = .use
                 let ex = e.extra.trimmingCharacters(in: .whitespaces)
                 if !ex.isEmpty { rc.slots[i].extra = ex + (s.extra.isEmpty ? "" : ", " + s.extra) }
             }
+            taken.insert(pick)
+            k += 1
             labels.append("🎲 캐릭터 \(i + 1): \(c.name.isEmpty ? c.tag : c.name)")
         }
         if lib.rp.poolDraw == .cycle && k > 0 { used.append("pool") }
         return (p, rc)
+    }
+
+    /// 칸의 성별. Raw 칸은 앞쪽의 girl / boy / other로 본다. 모르면 ""
+    static func slotGender(_ s: Slot) -> String {
+        if !s.raw { return s.gender }
+        for u in units(s.extra).prefix(4) {
+            let t = normTag(u.weight == nil ? u.raw : u.text)
+            if ["girl", "boy", "other"].contains(t) { return t }
+            if t == "1boy" || t == "male focus" { return "boy" }
+            if t == "1girl" { return "girl" }
+        }
+        return ""
+    }
+
+    /// 프리셋의 i번째 칸이 이름이 있고 📌 고정이 아닌지
+    static func named(_ p: Preset, _ i: Int) -> Bool {
+        guard p.recipe.slots.indices.contains(i) else { return false }
+        let s = p.recipe.slots[i]
+        if s.raw { return i < p.swap.count && !p.swap[i].isEmpty }
+        return s.charMode != .off && !s.charPicks.isEmpty
+    }
+
+    static func swappable(_ p: Preset, _ i: Int) -> Bool {
+        named(p, i) && !(i < p.keep.count && p.keep[i])
     }
 
     static func text(_ c: Composition) -> String {
