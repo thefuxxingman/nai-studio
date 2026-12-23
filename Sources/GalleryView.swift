@@ -30,18 +30,25 @@ struct GalleryView: View {
         }
     }
 
-    /// 기록의 라벨에서 캐릭터 이름 ("1: 이름")
+    /// 라벨 앞의 🎲 표시 떼기
+    static func plain(_ l: String) -> String { l.hasPrefix("🎲 ") ? String(l.dropFirst(2)) : l }
+
+    /// 기록의 라벨에서 캐릭터 이름 ("1: 이름", "🎲 1: 이름", "🎲 캐릭터 1: 이름")
     static func chars(_ r: ImageRecord) -> [String] {
-        r.comp.labels.compactMap { l in
-            guard let m = l.range(of: #"^\d+: "#, options: .regularExpression) else { return nil }
-            return String(l[m.upperBound...])
+        var out: [String] = []
+        for raw in r.comp.labels {
+            let l = plain(raw)
+            guard let m = l.range(of: #"^(캐릭터 )?\d+: "#, options: .regularExpression) else { continue }
+            let n = String(l[m.upperBound...])
+            if !out.contains(n) { out.append(n) }
         }
+        return out
     }
 
-    /// 캐릭터가 아닌 라벨 ("그룹: 칩")
+    /// 캐릭터가 아닌 라벨 ("그룹: 칩", "체위: 기승위", "프리셋: 사진 3")
     static func chips(_ r: ImageRecord) -> [String] {
-        r.comp.labels.filter { $0.range(of: #"^\d+: "#, options: .regularExpression) == nil && $0.contains(": ") }
-            .map { $0.replacingOccurrences(of: #" ×[0-9.]+$"#, with: "", options: .regularExpression) }
+        r.comp.labels.map(plain).filter { $0.range(of: #"^(캐릭터 )?\d+: "#, options: .regularExpression) == nil && $0.contains(": ") }
+            .map { $0.replacingOccurrences(of: #" ×-?[0-9.]+$"#, with: "", options: .regularExpression) }
     }
 
     private var filtered: [ImageRecord] {
@@ -373,6 +380,8 @@ struct ImageViewer: View {
     @State private var chrome = true
     @State private var saving = false
     @State private var inpaintSrc: InpaintSource?
+    @State private var importing: ImportedPrompt?
+    @State private var confirmDelete = false
 
     init(startID: String) {
         _current = State(initialValue: startID)
@@ -405,30 +414,50 @@ struct ImageViewer: View {
                         Image(systemName: rec?.fav == true ? "star.fill" : "star")
                     }
                     Spacer()
-                    Button { save() } label: { Image(systemName: "square.and.arrow.down") }.disabled(saving)
+                    Button { save() } label: { Label("저장", systemImage: "square.and.arrow.down") }.disabled(saving)
                     Spacer()
-                    Button {
-                        if let r = rec { gen.pin(r.comp); dismiss() }
-                    } label: { Image(systemName: "arrow.triangle.2.circlepath") }
+                    Button { importPrompt() } label: { Label("이 프롬프트 가져오기", systemImage: "text.badge.plus") }
                     Spacer()
                     Button {
                         let id = current
                         Task {
                             if let img = await gallery.full(id) { inpaintSrc = InpaintSource(image: img, comp: gallery.record(id)?.comp) }
                         }
-                    } label: { Image(systemName: "paintbrush.pointed") }
+                    } label: { Label("인페인트", systemImage: "paintbrush.pointed") }
                     .disabled(gen.busy)
                     Spacer()
-                    Button { showInfo = true } label: { Image(systemName: "info.circle") }
-                    Spacer()
-                    Button(role: .destructive) { deleteCurrent() } label: { Image(systemName: "trash") }
+                    Menu {
+                        Button { showInfo = true } label: { Label("정보", systemImage: "info.circle") }
+                        Button(role: .destructive) { confirmDelete = true } label: { Label("삭제", systemImage: "trash") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
                 }
             }
             .sheet(isPresented: $showInfo) {
                 if let r = rec { InfoSheet(rec: r) }
             }
+            .sheet(item: $importing) { p in ImportSheet(prompt: p) { dismiss() } }
+            .confirmationDialog("이 이미지를 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("지우기", role: .destructive) { deleteCurrent() }
+            }
             .fullScreenCover(item: $inpaintSrc) { src in InpaintView(source: src) }
         }
+    }
+
+    /// 이미지 파일의 NAI 메타데이터(없으면 기록된 프롬프트)로 가져오기 창을 연다
+    private func importPrompt() {
+        let id = current
+        if let d = try? Data(contentsOf: gallery.imageURL(id)), let p = PNGMeta.prompt(from: d) {
+            importing = p
+            return
+        }
+        guard let r = rec else { return }
+        importing = ImportedPrompt(
+            main: r.comp.main, neg: r.comp.neg,
+            chars: r.comp.chars.map { ImportedChar(prompt: $0.prompt, uc: $0.uc, pos: $0.hasPos ? "\($0.x),\($0.y)" : "") },
+            settings: ImportedSettings(seed: Int(r.seed))
+        )
     }
 
     private func save() {

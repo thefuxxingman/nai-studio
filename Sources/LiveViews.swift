@@ -170,6 +170,8 @@ struct OpusView: View {
 /// 사진·파일에서 가져올 때 항목 고르기 (NAI처럼)
 struct ImportSheet: View {
     let prompt: ImportedPrompt
+    /// 가져온 뒤 (예: 갤러리 보기 닫기)
+    var onDone: () -> Void = {}
     @Environment(Store.self) private var store
     @Environment(TagDB.self) private var db
     @Environment(Generator.self) private var gen
@@ -230,6 +232,7 @@ struct ImportSheet: View {
             gen.message = "가져왔어요 · " + (o.classify ? rep.text : "Raw 원문 그대로")
             working = false
             dismiss()
+            onDone()
         }
     }
 }

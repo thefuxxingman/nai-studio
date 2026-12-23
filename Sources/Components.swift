@@ -56,22 +56,28 @@ struct Chip: View {
     var on = false
     var dim = false
     var small = false
+    /// 🎲 랜덤 후보 (테두리 + 주사위)
+    var random = false
 
     var body: some View {
         HStack(spacing: 4) {
+            if random { Text("🎲").font(.system(size: small ? 9 : 11)) }
             Text(text).lineLimit(1)
             if let sub, !sub.isEmpty {
                 Text(sub)
                     .font(small ? .system(size: 10) : .caption2)
-                    .foregroundStyle(on ? Color.black.opacity(0.55) : Color.secondary)
+                    .foregroundStyle(on && !random ? Color.black.opacity(0.55) : Color.secondary)
                     .lineLimit(1)
             }
         }
         .font(small ? .caption : .subheadline)
         .padding(.horizontal, small ? 7 : 10)
         .padding(.vertical, small ? 3 : 6)
-        .background(on ? Theme.accent : Color(.tertiarySystemFill), in: Capsule())
-        .foregroundStyle(on ? Color.black : Color.primary)
+        .background(on && !random ? Theme.accent : (random ? Theme.accent.opacity(0.12) : Color(.tertiarySystemFill)), in: Capsule())
+        .overlay {
+            if random { Capsule().strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: small ? 1.2 : 1.5, dash: [4, 3])) }
+        }
+        .foregroundStyle(on && !random ? Color.black : Color.primary)
         .opacity(dim ? 0.45 : 1)
         .contentShape(Capsule())
     }
@@ -105,12 +111,13 @@ struct TagChip: View {
     var on = false
     var weight: Double = 1
     var small = false
+    var random = false
 
     var body: some View {
         let ko = ChipText.ko(item, db)
         let w = abs(weight - 1) > 0.001 ? "×" + PromptBuilder.fmt(weight) : ""
         let sub = [ko, w].filter { !$0.isEmpty }.joined(separator: " ")
-        Chip(text: ChipText.en(item), sub: sub, on: on, small: small)
+        Chip(text: ChipText.en(item), sub: sub, on: on, small: small, random: on && random)
             .overlay {
                 if !w.isEmpty { Capsule().stroke(WeightColor.color(weight).opacity(1), lineWidth: small ? 1.5 : 2) }
             }
@@ -202,7 +209,9 @@ enum PromptHighlight {
     static func apply(_ ts: NSTextStorage, font: UIFont) {
         let full = NSRange(location: 0, length: ts.length)
         ts.beginEditing()
-        ts.setAttributes([.font: font, .foregroundColor: UIColor.label], range: full)
+        var base = HighlightTextView.baseAttributes
+        base[.font] = font
+        ts.setAttributes(base, range: full)
         for (all, inner, w) in spans(ts.string) {
             let col = WeightColor.ui(w)
             ts.addAttribute(.backgroundColor, value: col, range: inner)
@@ -269,7 +278,16 @@ struct HighlightTextView: UIViewRepresentable {
     let placeholder: String
     let lines: ClosedRange<Int>
 
-    static let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+    /// 읽기 쉬운 본문 글꼴 (글자 크기 설정을 따름)
+    static let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.systemFont(ofSize: 16))
+    static let paragraph: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = 4
+        return p
+    }()
+    static var baseAttributes: [NSAttributedString.Key: Any] {
+        [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: paragraph, .kern: 0.2]
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -278,7 +296,7 @@ struct HighlightTextView: UIViewRepresentable {
         tv.delegate = context.coordinator
         tv.font = Self.font
         tv.backgroundColor = .clear
-        tv.textContainerInset = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+        tv.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         tv.textContainer.lineFragmentPadding = 0
         tv.autocorrectionType = .no
         tv.autocapitalizationType = .none
@@ -317,7 +335,7 @@ struct HighlightTextView: UIViewRepresentable {
         let w = proposal.width ?? 320
         guard w > 0, w.isFinite else { return nil }
         let fit = tv.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
-        let lh = Self.font.lineHeight
+        let lh = Self.font.lineHeight + Self.paragraph.lineSpacing
         let ins = tv.textContainerInset.top + tv.textContainerInset.bottom
         let minH = ceil(lh * CGFloat(lines.lowerBound) + ins)
         let maxH = ceil(lh * CGFloat(lines.upperBound) + ins)
@@ -336,7 +354,7 @@ struct HighlightTextView: UIViewRepresentable {
             // 한글 조합 중에는 건드리지 않는다
             guard tv.markedTextRange == nil else { return }
             PromptHighlight.apply(tv.textStorage, font: HighlightTextView.font)
-            tv.typingAttributes = [.font: HighlightTextView.font, .foregroundColor: UIColor.label]
+            tv.typingAttributes = HighlightTextView.baseAttributes
         }
 
         func textViewDidChange(_ tv: UITextView) {
@@ -373,7 +391,8 @@ struct TextBlock: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.caption.bold()).foregroundStyle(.secondary)
             Text(text.isEmpty ? AttributedString("—") : PromptHighlight.attributed(text))
-                .font(.callout.monospaced())
+                .font(.callout)
+                .lineSpacing(3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)

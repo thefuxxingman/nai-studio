@@ -103,10 +103,116 @@ extension Row {
     }
 }
 
+/// 그룹 하나의 선택 상태 (메인 쪽은 레시피, 캐릭터 쪽은 캐릭터 칸마다)
 struct RowState: Codable, Hashable {
+    /// .off = 끔, 그 외 = 켬
     var mode: PickMode = .off
+    /// 고른 칩 (📌 고정 + 🎲 랜덤 후보)
     var picks: [String] = []
     var weights: [String: Double] = [:]
+    /// 🎲 랜덤 후보 (picks 가운데). 나머지 picks는 📌 항상 들어감
+    var rand: [String] = []
+    /// 후보 뽑는 방식: .random 무작위 / .cycle 차례대로
+    var draw: PickMode = .random
+    /// 후보에서 몇 개
+    var count: Int = 1
+
+    var on: Bool { mode != .off }
+}
+
+extension RowState {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = c.v(.mode, PickMode.off)
+        picks = c.v(.picks, [])
+        weights = c.v(.weights, [:])
+        rand = c.v(.rand, [])
+        draw = c.v(.draw, PickMode.random)
+        count = max(1, c.v(.count, 1))
+    }
+}
+
+// MARK: 🎲 랜덤 세트 (여러 칸에 걸친 태그 묶음 중 하나를 통째로 뽑는다)
+
+/// 선택지 안의 한 칸: place = "main"(메인) / "end"(메인 끝) / "c0","c1"…(캐릭터 1, 2…)
+struct SetPart: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var place: String = "c0"
+    var tags: String = ""
+
+    var charIndex: Int? { place.hasPrefix("c") ? Int(place.dropFirst()) : nil }
+
+    static func label(_ place: String) -> String {
+        switch place {
+        case "main": return "메인"
+        case "end": return "메인 끝"
+        default: return "캐릭터 \((Int(place.dropFirst()) ?? 0) + 1)"
+        }
+    }
+}
+
+struct SetOption: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String = ""
+    var on: Bool = true
+    var parts: [SetPart] = []
+
+    var title: String {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        if !n.isEmpty { return n }
+        let t = parts.map(\.tags).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        return t.isEmpty ? "(비어 있음)" : String(t.prefix(30))
+    }
+}
+
+struct RandomSet: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String = "랜덤 세트"
+    var on: Bool = true
+    var draw: PickMode = .random
+    var options: [SetOption] = []
+}
+
+// MARK: 🎲 랜덤 프리셋 · 캐릭터 풀
+
+/// 프리셋 원본 이미지의 생성 설정 (랜덤 프리셋은 항상 이걸 따른다)
+struct PresetGen: Codable, Hashable {
+    var width: Int
+    var height: Int
+    var steps: Int
+    var scale: Double?
+    var rescale: Double?
+    var sampler: String?
+    var noise: String?
+}
+
+/// 캐릭터 풀 항목: 캐릭터 + 같이 넣을 태그 (같은 캐릭터를 태그만 다르게 여러 개 둬도 됨)
+struct PoolEntry: Codable, Hashable, Identifiable {
+    var id: String = UUID().uuidString
+    var char: String
+    var extra: String = ""
+    var on: Bool = true
+}
+
+struct RandomPresets: Codable, Hashable {
+    /// 켜면 내 편집 대신 랜덤 프리셋으로 생성
+    var on = false
+    var draw: PickMode = .random
+    /// 캐릭터 이름이 있는 칸을 풀에서 바꿔 넣기
+    var swap = true
+    var pool: [PoolEntry] = []
+    var poolDraw: PickMode = .random
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        on = c.v(.on, false)
+        draw = c.v(.draw, PickMode.random)
+        swap = c.v(.swap, true)
+        pool = c.v(.pool, [])
+        poolDraw = c.v(.poolDraw, PickMode.random)
+    }
 }
 
 struct CharacterTag: Codable, Identifiable, Hashable {
@@ -166,6 +272,8 @@ struct Recipe: Codable, Hashable {
     var rows: [String: RowState]
     /// true면 메인 텍스트만 그대로 보낸다 (메인 쪽 태그 그룹을 붙이지 않음)
     var mainRaw: Bool = false
+    /// 🎲 랜덤 세트
+    var sets: [RandomSet] = []
 }
 
 extension Recipe {
@@ -187,6 +295,7 @@ extension Recipe {
         slots = c.v(.slots, [])
         rows = c.v(.rows, [:])
         mainRaw = c.v(.mainRaw, false)
+        sets = c.v(.sets, [])
     }
 }
 
@@ -194,6 +303,26 @@ struct Preset: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
     var name: String
     var recipe: Recipe
+    /// 사진에서 만든 프리셋이면 원본 이미지의 해상도·스텝 등
+    var gen: PresetGen? = nil
+    /// 🎲 랜덤 프리셋에 넣기
+    var inRandom: Bool = false
+    /// 캐릭터 칸별 원래 캐릭터 이름 태그 (Raw 칸에서 바꿔 넣을 때 쓴다. 없으면 "")
+    var swap: [String] = []
+    var hasThumb: Bool = false
+}
+
+extension Preset {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        name = c.v(.name, "프리셋")
+        recipe = try c.decode(Recipe.self, forKey: .recipe)
+        gen = c.v(.gen, nil as PresetGen?)
+        inRandom = c.v(.inRandom, false)
+        swap = c.v(.swap, [])
+        hasThumb = c.v(.hasThumb, false)
+    }
 }
 
 extension KeyedDecodingContainer {
@@ -214,8 +343,10 @@ struct GenSettings: Codable, Hashable {
     var rescale = 0.0
     var sampler = "k_euler_ancestral"
     var noise = "karras"
-    /// single / batch / repeat
+    /// single(매 장 새로) / repeat(N장마다 새로). 예전 batch는 repeat로 바뀐다
     var mode = "single"
+    /// 연속 생성 간격: slow / normal / fast / custom
+    var pace = "normal"
     var batch = 10
     var total = 30
     var delayMin = 20.0
@@ -262,6 +393,36 @@ struct GenSettings: Codable, Hashable {
         inpaintStrength = c.v(.inpaintStrength, d.inpaintStrength)
         // build-9의 기본값 0.8은 NAI 기본(1)이 아니어서 1로 바꾼다
         if abs(inpaintStrength - 0.8) < 0.0001 { inpaintStrength = 1.0 }
+        pace = c.v(.pace, "")
+        if pace.isEmpty {
+            pace = Self.paces.first { p in
+                p.delay.0 == delayMin && p.delay.1 == delayMax && p.every.0 == breakEveryMin && p.every.1 == breakEveryMax
+                    && p.rest.0 == breakMin && p.rest.1 == breakMax
+            }?.id ?? "custom"
+        }
+        // 예전 '묶음(N장 후 멈춤)' = N장마다 새로 + 총 N장
+        if mode == "batch" {
+            mode = "repeat"
+            total = min(total, batch)
+        }
+    }
+
+    /// 연속 생성 간격 묶음 (느긋하게 / 보통 / 빠르게)
+    static let paces: [(id: String, label: String, delay: (Double, Double), every: (Int, Int), rest: (Double, Double))] = [
+        ("slow", "느긋하게", (40, 120), (4, 8), (180, 480)),
+        ("normal", "보통", (20, 60), (5, 10), (90, 300)),
+        ("fast", "빠르게", (8, 20), (10, 20), (60, 120)),
+    ]
+
+    mutating func applyPace(_ id: String) {
+        pace = id
+        guard let p = Self.paces.first(where: { $0.id == id }) else { return }
+        delayMin = p.delay.0
+        delayMax = p.delay.1
+        breakEveryMin = p.every.0
+        breakEveryMax = p.every.1
+        breakMin = p.rest.0
+        breakMax = p.rest.1
     }
 
     var dimensions: (Int, Int) {
@@ -282,6 +443,8 @@ struct Library: Codable {
     var presets: [Preset] = []
     /// 정밀 참조 이미지들
     var refs: [Reference] = []
+    /// 🎲 랜덤 프리셋 · 캐릭터 풀
+    var rp = RandomPresets()
     var recipe: Recipe
     var settings = GenSettings()
     var cycle: [String: Int] = [:]
@@ -301,6 +464,7 @@ struct Library: Codable {
         wild = c.v(.wild, [])
         presets = c.v(.presets, [])
         refs = c.v(.refs, [])
+        rp = c.v(.rp, RandomPresets())
         recipe = try c.decode(Recipe.self, forKey: .recipe)
         settings = c.v(.settings, GenSettings())
         cycle = c.v(.cycle, [:])
@@ -322,6 +486,8 @@ struct Composition: Codable, Hashable {
     var chars: [CharPrompt]
     var labels: [String]
     var used: [String]
+    /// 랜덤 프리셋이면 그 원본 이미지 설정 (해상도·스텝 등)
+    var gen: PresetGen? = nil
 }
 
 struct ImageRecord: Codable, Identifiable, Hashable {

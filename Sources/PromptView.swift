@@ -35,9 +35,32 @@ struct PromptView: View {
     @State private var showRefGallery = false
     @State private var filePurpose = FilePurpose.prompt
     @State private var shareBox: IDBox?
+    @State private var psheet: PSheet?
+    @State private var savingPreset = false
+    @State private var presetName = ""
 
     enum PhotoPurpose { case prompt, inpaint, reference }
     enum FilePurpose { case prompt, refZip }
+
+    /// 프롬프트 탭에서 여는 시트들
+    enum PSheet: Identifiable {
+        case set(String)
+        case presets
+        case add(Scope, [Target])
+        case settings
+        var id: String {
+            switch self {
+            case .set(let s): return "set." + s
+            case .presets: return "presets"
+            case .add(let sc, let t):
+                switch sc {
+                case .main: return "add.main." + t.map(\.rawValue).joined()
+                case .slot(let id): return "add." + id
+                }
+            case .settings: return "settings"
+            }
+        }
+    }
 
     var body: some View {
         @Bindable var store = store
@@ -62,6 +85,8 @@ struct PromptView: View {
                                 .onDisappear { liveVisible = false }
                         }
                     }
+
+                    Section { NextCard() }
 
                     Section { mainSection() }
 
@@ -94,12 +119,31 @@ struct PromptView: View {
                         }
                     }
 
+                    Section {
+                        header("random") {
+                            HStack(spacing: 8) {
+                                Text("🎲 랜덤").font(.headline)
+                                if !open.contains("random") {
+                                    Text(randomSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                        if open.contains("random") {
+                            RandomSectionBody(
+                                openRow: { rowSheet = $0 },
+                                openSlot: { slotSheet = IDBox(id: $0) },
+                                openSet: { psheet = .set($0) },
+                                openPresets: { psheet = .presets }
+                            )
+                        }
+                    }
+
                     Section { refsSection() }
                 }
                 .listSectionSpacing(.compact)
                 .keyboardDone()
                 .safeAreaInset(edge: .bottom) {
-                    GenBar(showPreview: $showPreview) { latest(proxy) }
+                    GenBar(showPreview: $showPreview, onLatest: { latest(proxy) }, onSettings: { psheet = .settings })
                 }
             }
             .navigationTitle("프롬프트")
@@ -113,6 +157,10 @@ struct PromptView: View {
                         }
                         Section {
                             Button { photoPurpose = .inpaint; showPhotos = true } label: { Label("사진으로 인페인트", systemImage: "paintbrush.pointed") }
+                        }
+                        Section("프리셋") {
+                            Button { presetName = "프리셋 \(store.lib.presets.count + 1)"; savingPreset = true } label: { Label("지금 구성을 프리셋으로 저장", systemImage: "square.and.arrow.down.on.square") }
+                            Button { psheet = .presets } label: { Label("랜덤 프리셋 · 사진으로 프리셋 만들기", systemImage: "rectangle.stack") }
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.down")
@@ -136,6 +184,18 @@ struct PromptView: View {
                 }
             }
             .sheet(item: $shareBox) { b in ActivitySheet(items: [URL(fileURLWithPath: b.id)]) }
+            .sheet(item: $psheet) { sh in sheetView(sh) }
+            .alert("프리셋으로 저장", isPresented: $savingPreset) {
+                TextField("이름", text: $presetName)
+                Button("저장") {
+                    let p = PresetMaker.fromCurrent(name: presetName.isEmpty ? "프리셋" : presetName, lib: store.lib, db: db.ready ? db : nil)
+                    store.lib.presets.append(p)
+                    gen.message = "'\(p.name)' 프리셋으로 저장했어요"
+                }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("메인·네거티브·캐릭터·태그 그룹·🎲 세트를 통째로 저장해요")
+            }
             .onChange(of: photo) {
                 guard let item = photo else { return }
                 let purpose = photoPurpose
@@ -168,6 +228,8 @@ struct PromptView: View {
             }
             .onChange(of: store.lib.recipe) { _ = gen.composition() }
             .onChange(of: store.lib.rows) { _ = gen.composition() }
+            .onChange(of: store.lib.rp) { _ = gen.composition() }
+            .onChange(of: store.lib.presets) { _ = gen.composition() }
             .onAppear {
                 _ = gen.composition()
                 if let first = store.lib.recipe.slots.first, open.count == 2 { open.insert("char-\(first.id)") }
@@ -316,15 +378,33 @@ struct PromptView: View {
         return n == 0 ? "비어 있음" : "태그 \(n)개"
     }
 
-    // MARK: Raw ↔ 태그 그룹
-
-    private func modePicker(_ raw: Bool, _ set: @escaping (Bool) -> Void) -> some View {
-        Picker("보기", selection: Binding(get: { raw }, set: { v in if v != raw { set(v) } })) {
-            Text("태그 그룹").tag(false)
-            Text("Raw").tag(true)
+    @ViewBuilder
+    private func sheetView(_ sh: PSheet) -> some View {
+        switch sh {
+        case .set(let id): RandomSetEditor(setID: id)
+        case .presets: RandomPresetsView()
+        case .add(let scope, let targets): ScopeAddSheet(scope: scope, targets: targets)
+        case .settings:
+            NavigationStack {
+                GenSettingsForm()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { psheet = nil } } }
+            }
         }
-        .pickerStyle(.segmented)
     }
+
+    private var randomSummary: String {
+        let lib = store.lib
+        var parts: [String] = []
+        if lib.rp.on { parts.append("랜덤 프리셋 \(lib.presets.filter(\.inRandom).count)개") }
+        let sets = lib.recipe.sets.filter(\.on).count
+        if sets > 0 { parts.append("세트 \(sets)") }
+        var groups = lib.recipe.rows.values.filter { $0.on && !$0.rand.isEmpty }.count
+        for s in lib.recipe.slots where !s.raw { groups += s.rows.values.filter { $0.on && !$0.rand.isEmpty }.count }
+        if groups > 0 { parts.append("그룹 🎲 \(groups)") }
+        return parts.isEmpty ? "없음" : parts.joined(separator: " · ")
+    }
+
+    // MARK: Raw ↔ 태그 그룹
 
     private func setMainRaw(_ v: Bool) {
         Keyboard.hide()
@@ -368,30 +448,52 @@ struct PromptView: View {
     private func mainSection() -> some View {
         @Bindable var store = store
         let raw = store.lib.recipe.mainRaw
-        header("main") {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("메인 프롬프트").font(.headline)
-                    if !open.contains("main") {
-                        Text(countSummary).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            header("main") {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("메인 프롬프트").font(.headline)
+                        if !open.contains("main") {
+                            Text(countSummary).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
+                    if raw { RawBadge() }
                 }
-                if raw { RawBadge() }
             }
+            Menu {
+                Button { setMainRaw(!raw) } label: {
+                    Label(raw ? "태그 그룹으로 보기" : "Raw로 보기 (전체를 텍스트로)", systemImage: raw ? "square.grid.2x2" : "text.alignleft")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+        }
+        if store.lib.rp.on {
+            Text("🎲 랜덤 프리셋으로 생성 중이라 지금은 이 편집 내용이 쓰이지 않아요").font(.caption).foregroundStyle(.orange)
         }
         if open.contains("main") {
-            modePicker(raw) { setMainRaw($0) }
             PromptField(placeholder: raw ? "메인 프롬프트 전체" : "1girl, 1boy, 퀄리티·화풍 태그 …", text: $store.lib.recipe.main)
-            if !raw { groupRows(.main, [.main, .mainEnd]) }
+            if !raw {
+                groupRows(.main, [.main, .mainEnd])
+                addRow(.main, [.main, .mainEnd])
+            }
         }
     }
 
-    // MARK: 태그 그룹
+    // MARK: 태그 그룹 (고른 게 있는 그룹만)
 
     @ViewBuilder
     private func groupRows(_ scope: Scope, _ targets: [Target]) -> some View {
-        ForEach(store.lib.rows.filter { targets.contains($0.target) }) { r in
+        ForEach(store.lib.rows.filter { targets.contains($0.target) && !store.state($0.id, scope).picks.isEmpty }) { r in
             Button { rowSheet = RowRef(rowID: r.id, scope: scope) } label: { RowLine(row: r, scope: scope) }
+        }
+    }
+
+    private func addRow(_ scope: Scope, _ targets: [Target]) -> some View {
+        Button { psheet = .add(scope, targets) } label: {
+            Label("태그 넣기 · 그룹 둘러보기", systemImage: "plus.circle")
+                .font(.subheadline)
         }
     }
 
@@ -410,104 +512,61 @@ struct PromptView: View {
             return (r.gender, r.name ?? "캐릭터 \(i + 1)")
         }
         let names = s.charPicks.compactMap { id in store.lib.chars.first { $0.id == id } }.map { $0.name.isEmpty ? $0.tag : $0.name }
-        if s.charMode == .off || names.isEmpty { return (s.gender, "캐릭터 \(i + 1)") }
-        switch s.charMode {
-        case .use: return (s.gender, names[0])
-        case .random: return (s.gender, "랜덤: " + names.joined(separator: "·"))
-        case .cycle: return (s.gender, "순환: " + names.joined(separator: "·"))
-        case .off: return (s.gender, "캐릭터 \(i + 1)")
-        }
+        if s.charMode == .off || names.isEmpty { return (s.gender, "이름 없음") }
+        if names.count == 1 || s.charMode == .use { return (s.gender, names[0]) }
+        return (s.gender, "🎲 " + names.joined(separator: "·"))
     }
+
+    private static let genderCycle = ["girl", "boy", "other", ""]
 
     @ViewBuilder
     private func charSection(_ i: Int, _ s: Slot) -> some View {
         let key = "char-\(s.id)"
         let d = display(s, i)
-        header(key) {
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
+            // 성별: 탭하면 바뀜 (Raw면 텍스트 첫 단어라 고정)
+            Button {
+                let c = Self.genderCycle
+                let k = c.firstIndex(of: s.gender) ?? 0
+                if let si = store.slotIndex(s.id) { store.lib.recipe.slots[si].gender = c[(k + 1) % c.count] }
+            } label: {
                 GenderMark(gender: d.gender)
-                Text(d.name).font(.headline).lineLimit(1)
-                if s.raw { RawBadge() }
             }
+            .buttonStyle(.borderless)
+            .disabled(s.raw)
+            // 이름: 탭하면 이름·위치·UC
+            Button { slotSheet = IDBox(id: s.id) } label: {
+                HStack(spacing: 4) {
+                    Text(d.name).font(.headline).lineLimit(1).foregroundStyle(Color.primary)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(.borderless)
+            if s.raw { RawBadge() }
+            header(key) { Text("캐릭터 \(i + 1)").font(.caption).foregroundStyle(.secondary) }
+            Menu {
+                Button { setSlotRaw(s.id, !s.raw) } label: {
+                    Label(s.raw ? "태그 그룹으로 보기" : "Raw로 보기 (전체를 텍스트로)", systemImage: s.raw ? "square.grid.2x2" : "text.alignleft")
+                }
+                Button { slotSheet = IDBox(id: s.id) } label: { Label("이름 · 위치 · UC", systemImage: "person.text.rectangle") }
+                Button(role: .destructive) { store.lib.recipe.slots.removeAll { $0.id == s.id } } label: { Label("이 캐릭터 칸 삭제", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
         }
         .swipeActions {
             Button("삭제", role: .destructive) { store.lib.recipe.slots.removeAll { $0.id == s.id } }
         }
         if open.contains(key) {
-            modePicker(s.raw) { setSlotRaw(s.id, $0) }
             if s.raw {
-                PromptField(placeholder: "girl, 캐릭터 이름, 옷차림, 표정, 자세 …", text: slotBinding(s.id, \.extra, ""), lines: 3...18)
-                slotButton(s, title: "위치 · UC")
+                PromptField(placeholder: "girl, 캐릭터 이름, 옷차림, 표정, 자세 …", text: slotBinding(s.id, \.extra, ""), lines: 3...20)
             } else {
-                Picker("성별", selection: slotBinding(s.id, \.gender, "")) {
-                    Text("♀ girl").tag("girl")
-                    Text("♂ boy").tag("boy")
-                    Text("other").tag("other")
-                    Text("없음").tag("")
-                }
-                .pickerStyle(.segmented)
-                slotButton(s, title: "이름 · 위치 · UC")
                 groupRows(.slot(s.id), [.char])
+                addRow(.slot(s.id), [.char])
                 PromptField(placeholder: "그 밖의 태그 (태그 그룹 뒤에 붙어요)", text: slotBinding(s.id, \.extra, ""), lines: 2...14)
             }
         }
-    }
-
-    private func slotButton(_ s: Slot, title: String) -> some View {
-        Button { slotSheet = IDBox(id: s.id) } label: {
-            HStack {
-                Text(title).foregroundStyle(Color.primary)
-                Spacer()
-                if !s.raw { Text(s.charMode == .off ? "이름 없음" : s.charMode.label).font(.caption).foregroundStyle(.secondary) }
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-            }
-        }
-    }
-}
-
-/// 정밀 참조 한 줄: 썸네일 · 종류 · 강도 · 같은 옷 유지 · 켜기
-struct RefRow: View {
-    @Environment(Store.self) private var store
-    let id: String
-
-    private func b<T>(_ kp: WritableKeyPath<Reference, T>, _ fallback: T) -> Binding<T> {
-        Binding(
-            get: { store.lib.refs.first { $0.id == id }?[keyPath: kp] ?? fallback },
-            set: { v in if let i = store.lib.refs.firstIndex(where: { $0.id == id }) { store.lib.refs[i][keyPath: kp] = v } }
-        )
-    }
-
-    var body: some View {
-        let r = store.lib.refs.first { $0.id == id } ?? Reference()
-        let v45 = !NAIClient.isV5(store.lib.settings.model)
-        HStack(alignment: .top, spacing: 10) {
-            RefThumb(id: id)
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .opacity(r.on ? 1 : 0.4)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Picker("종류", selection: b(\.kind, RefKind.character)) {
-                        ForEach(RefKind.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    Spacer()
-                    Toggle("켜기", isOn: b(\.on, true)).labelsHidden()
-                }
-                HStack(spacing: 6) {
-                    Text("강도 \(PromptBuilder.fmt(r.strength))").font(.caption.monospacedDigit()).frame(width: 58, alignment: .leading)
-                    Slider(value: b(\.strength, 1.0), in: 0...(v45 ? 1 : 5), step: 0.05)
-                }
-                if r.kind.hasOutfitToggle {
-                    Toggle("같은 옷 유지", isOn: b(\.sameOutfit, true)).font(.caption)
-                }
-                if v45 && r.kind == .outfit {
-                    Text("V4.5에서는 의상 참조가 안 돼요 (보내지 않아요)").font(.caption2).foregroundStyle(.orange)
-                }
-            }
-        }
-        .padding(.vertical, 2)
     }
 }
 
@@ -542,7 +601,8 @@ struct RowLine: View {
 
     var body: some View {
         let st = store.state(row.id, scope)
-        let items = st.mode == .off ? [] : st.picks.compactMap { id in row.items.first { $0.id == id } }
+        let items = st.on ? st.picks.compactMap { id in row.items.first { $0.id == id } } : []
+        let nRand = items.filter { st.rand.contains($0.id) }.count
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Text(row.title).foregroundStyle(Color.primary)
@@ -550,21 +610,21 @@ struct RowLine: View {
                     Text(row.hint.isEmpty ? "고르지 않음" : row.hint).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 }
                 Spacer()
-                if !items.isEmpty {
-                    Text(st.mode.label)
+                if nRand > 0 {
+                    Text("🎲 \(nRand)개 중 \(min(st.count, nRand))")
                         .font(.caption2.bold())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
+                        .background(Theme.accent.opacity(0.15), in: Capsule())
                         .foregroundStyle(.secondary)
                 }
             }
             if !items.isEmpty {
                 FlowLayout(spacing: 4) {
-                    ForEach(items.prefix(12)) { it in
-                        TagChip(item: it, on: true, weight: st.weights[it.id] ?? 1, small: true)
+                    ForEach(items.prefix(14)) { it in
+                        TagChip(item: it, on: true, weight: st.weights[it.id] ?? 1, small: true, random: st.rand.contains(it.id))
                     }
-                    if items.count > 12 { Chip(text: "+\(items.count - 12)", small: true) }
+                    if items.count > 14 { Chip(text: "+\(items.count - 14)", small: true) }
                 }
             }
         }
@@ -577,6 +637,7 @@ struct GenBar: View {
     @Environment(Gallery.self) private var gallery
     @Binding var showPreview: Bool
     var onLatest: () -> Void = {}
+    var onSettings: () -> Void = {}
     @State private var showOpus = false
 
     private var latestID: String? {
@@ -586,15 +647,12 @@ struct GenBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let c = gen.current, !c.labels.isEmpty {
+            // 이번에 🎲로 뽑힌 것만 (전체는 미리보기에서)
+            if let c = gen.current, c.labels.contains(where: { $0.hasPrefix("🎲") }) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        ForEach(Array(c.labels.enumerated()), id: \.offset) { _, l in
-                            Text(l)
-                                .font(.caption2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Color(.tertiarySystemFill), in: Capsule())
+                        ForEach(Array(c.labels.filter { $0.hasPrefix("🎲") }.enumerated()), id: \.offset) { _, l in
+                            Chip(text: String(l.dropFirst(2)), small: true, random: true)
                         }
                     }
                 }
@@ -622,9 +680,9 @@ struct GenBar: View {
                 .accessibilityLabel("최근 이미지")
                 Button { gen.reroll() } label: { Image(systemName: "dice") }
                     .buttonStyle(.bordered)
-                Button { showOpus = true } label: {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        VStack(alignment: .leading, spacing: 1) {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Button { showOpus = true } label: {
                             if let u = gen.usage {
                                 Text("Opus \(u.total)%")
                                     .font(.caption.bold())
@@ -632,13 +690,22 @@ struct GenBar: View {
                             } else {
                                 Text("Opus —").font(.caption.bold()).foregroundStyle(.secondary)
                             }
-                            Text(gen.statusText).font(.caption2).foregroundStyle(.secondary)
                         }
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .buttonStyle(.plain)
+                        // 상태 글자를 누르면 생성 설정 (모델·크기·연속 간격)
+                        Button(action: onSettings) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "gearshape").font(.system(size: 9))
+                                Text(gen.statusText)
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
-                .buttonStyle(.plain)
                 Spacer(minLength: 0)
                 Button { Task { await gen.single() } } label: {
                     if gen.refCount > 0 {
@@ -659,6 +726,9 @@ struct GenBar: View {
                     Button { gen.start() } label: { Label("연속", systemImage: "play.fill") }
                         .buttonStyle(.borderedProminent)
                         .disabled(gen.busy || gen.refCount > 0)
+                        .contextMenu {
+                            Button { onSettings() } label: { Label("연속 생성 설정", systemImage: "gearshape") }
+                        }
                 }
             }
         }

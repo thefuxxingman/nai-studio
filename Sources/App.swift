@@ -48,7 +48,7 @@ struct RootView: View {
         TabView {
             Tab("프롬프트", systemImage: "wand.and.stars") { PromptView() }
             Tab("갤러리", systemImage: "photo.on.rectangle") { GalleryView() }
-            Tab("보관함", systemImage: "tray.full") { LibraryView() }
+            Tab("목록", systemImage: "tray.full") { LibraryView() }
             Tab("설정", systemImage: "gearshape") { SettingsView() }
         }
         .overlay(alignment: .top) { ToastView() }

@@ -7,7 +7,8 @@ final class Generator {
     let gallery: Gallery
 
     private(set) var current: Composition?
-    private(set) var pinned = false
+    /// 랜덤 프리셋을 켰는데 쓸 프리셋이 없을 때 알림
+    private(set) var presetWarning: String?
     var busy = false
     var running = false
     var stopRequested = false
@@ -29,7 +30,7 @@ final class Generator {
     }
 
     private var settings: GenSettings { store.lib.settings }
-    private var perBatch: Int { settings.mode == "single" ? 1 : max(1, settings.batch) }
+    private var perBatch: Int { settings.mode == "repeat" ? max(1, settings.batch) : 1 }
 
     private func fingerprint() -> Int {
         var h = Hasher()
@@ -37,38 +38,69 @@ final class Generator {
         h.combine(store.lib.rows)
         h.combine(store.lib.chars)
         h.combine(store.lib.wild)
+        h.combine(store.lib.rp)
+        h.combine(store.lib.presets)
         return h.finalize()
     }
 
     /// 다음에 보낼 프롬프트. 구성이 바뀌었으면 새로 굴린다
     @discardableResult
     func composition() -> Composition {
-        if let c = current, pinned || fp == fingerprint() { return c }
-        let c = PromptBuilder.roll(store.lib)
+        if let c = current, fp == fingerprint() { return c }
+        let c = rollNow()
         current = c
         fp = fingerprint()
-        pinned = false
         batchCount = 0
         return c
     }
 
+    private func rollNow() -> Composition {
+        let lib = store.lib
+        presetWarning = nil
+        if lib.rp.on {
+            var used: [String] = []
+            var labels: [String] = []
+            if let got = PromptBuilder.presetRecipe(lib, guardFree: settings.guardFree, cycle: lib.cycle, used: &used, labels: &labels) {
+                let (p, rc) = got
+                var tmp = lib
+                tmp.recipe = rc
+                var c = PromptBuilder.roll(tmp)
+                c.labels = labels + c.labels
+                c.used += used
+                c.gen = p.gen
+                return c
+            }
+            presetWarning = lib.presets.contains(where: \.inRandom)
+                ? "랜덤 프리셋이 모두 무료 조건을 넘어서 내 편집으로 생성해요"
+                : "랜덤 프리셋에 넣은 프리셋이 없어서 내 편집으로 생성해요"
+        }
+        return PromptBuilder.roll(lib)
+    }
+
     func reroll() {
         advanceCycles()
-        pinned = false
         current = nil
         composition()
     }
 
-    /// 갤러리 이미지의 프롬프트로 고정
-    func pin(_ c: Composition) {
-        current = c
-        pinned = true
-        batchCount = 0
-        message = "이 프롬프트로 고정했어요 (🎲로 해제)"
+    /// 이번 조합에 맞는 생성 설정 (랜덤 프리셋이면 원본 이미지 설정)
+    func effectiveSettings(_ c: Composition) -> GenSettings {
+        var s = settings
+        if let g = c.gen {
+            s.size = "custom"
+            s.width = g.width
+            s.height = g.height
+            s.steps = g.steps
+            if let v = g.scale { s.scale = v }
+            if let v = g.rescale { s.rescale = v }
+            if let v = g.sampler, NAIClient.samplers.contains(v) { s.sampler = v }
+            if let v = g.noise, NAIClient.noises.contains(v) { s.noise = v }
+        }
+        return s
     }
 
     private func advanceCycles() {
-        guard let c = current, !pinned else { return }
+        guard let c = current else { return }
         for k in c.used { store.lib.cycle[k, default: 0] += 1 }
     }
 
@@ -77,15 +109,13 @@ final class Generator {
         if batchCount >= perBatch {
             batchCount = 0
             batchDone = true
-            if !pinned {
-                advanceCycles()
-                current = nil
-            }
+            advanceCycles()
+            current = nil
         }
     }
 
     var statusText: String {
-        var s = settings.mode == "single" ? "한 장씩" : "\(settings.mode == "batch" ? "묶음" : "반복") \(batchCount)/\(perBatch)"
+        var s = settings.mode == "repeat" ? "\(perBatch)장마다 \(batchCount)/\(perBatch)" : "매 장 새로"
         if running {
             s += " · \(loopCount)/\(settings.total)"
             if busy { s += " · 생성 중" } else if let n = nextAt { s += " · \(max(0, Int(n.timeIntervalSinceNow.rounded(.up))))초" }
@@ -94,6 +124,7 @@ final class Generator {
         }
         return s
     }
+
 
     // MARK: 계정
 
@@ -133,12 +164,13 @@ final class Generator {
     func generateOne(allowRefs: Bool = false) async throws {
         let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw AppError("설정 탭에서 API 토큰을 넣어 주세요") }
-        if settings.guardFree, let why = NAIClient.guardCheck(settings) { throw AppError("⛔ 무료 조건 초과: \(why)") }
-        if settings.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
         if refCount > 0 && !allowRefs { throw AppError("정밀 참조가 켜져 있어요 — 참조는 1장 생성에서만 써요") }
         var c = composition()
-        let seed: UInt32 = settings.fixedSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1..<UInt32.max)
-        var body = NAIClient.body(c, settings, seed: seed)
+        let s = effectiveSettings(c)
+        if s.guardFree, let why = NAIClient.guardCheck(s) { throw AppError("⛔ 무료 조건 초과: \(why)") }
+        if s.guardFree && opusEmpty { throw AppError("⛔ Opus V5 할당량이 바닥났어요 — 지금 생성하면 Anlas가 들어요") }
+        let seed: UInt32 = s.fixedSeed.map { UInt32(truncatingIfNeeded: $0) } ?? UInt32.random(in: 1..<UInt32.max)
+        var body = NAIClient.body(c, s, seed: seed)
         if allowRefs {
             let refs = activeRefs
             if refs.count < refCount { throw AppError("참조 이미지 파일을 못 찾았어요 — 정밀 참조에서 다시 넣어 주세요") }
@@ -284,7 +316,6 @@ final class Generator {
                 }
             }
             if opusEmpty { why = "Opus V5 할당량이 바닥났어요"; break }
-            if settings.mode == "batch" && batchDone { why = "묶음 완료"; break }
             if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
             var wait = rnd(settings.delayMin, settings.delayMax)
             if sinceBreak >= nextBreak {

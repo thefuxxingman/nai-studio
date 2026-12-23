@@ -80,12 +80,6 @@ enum Classifier {
             return allowed.first { lib.rows[$0].paths.contains(path) }
         }
 
-        func subOf(_ ri: Int, _ key: String) -> String {
-            if let it = lib.rows[ri].items.first(where: { Seed.normTags($0.tags) == key }) { return it.sub }
-            if let db, let t = db.lookup(key) { return TagItem(label: key, group: leaf(db.pathName(t)), tags: key).sub }
-            return "내 칩"
-        }
-
         func chipID(_ ri: Int, _ key: String) -> String {
             if let it = lib.rows[ri].items.first(where: { Seed.normTags($0.tags) == key }) { return it.id }
             var sub = ""
@@ -108,13 +102,18 @@ enum Classifier {
                 if !opts.isEmpty, keys.allSatisfy({ $0 != nil }) {
                     let ks = keys.compactMap { $0 }
                     let rs = ks.map { rowFor($0) }
-                    if let first = rs.first ?? nil, rs.allSatisfy({ $0 == first }), Set(ks).count == ks.count,
-                       (states[lib.rows[first].id]?.picks ?? []).isEmpty {
+                    if let first = rs.first ?? nil, rs.allSatisfy({ $0 == first }), Set(ks).count == ks.count, opts.count > 1,
+                       !randomRows.contains(lib.rows[first].id) {
                         let rid = lib.rows[first].id
-                        let subsOf = Set(ks.map { subOf(first, $0) })
-                        if subsOf.count == 1 || !lib.rows[first].multi {
+                        var st = states[rid] ?? RowState()
+                        let existing = ks.compactMap { k in lib.rows[first].items.first { Seed.normTags($0.tags) == k }?.id }
+                        if !existing.contains(where: { st.picks.contains($0) }) {
                             let ids = ks.map { chipID(first, $0) }
-                            var st = RowState(mode: .random, picks: ids)
+                            st.picks += ids
+                            st.rand += ids
+                            st.draw = .random
+                            st.count = 1
+                            st.mode = .use
                             for (i, p) in parsed.enumerated() {
                                 if let w = p[0].weight, abs(w - 1) > 0.001 { st.weights[ids[i]] = w }
                             }
@@ -135,7 +134,7 @@ enum Classifier {
                 var st = states[row.id] ?? RowState()
                 let existing = row.items.first { Seed.normTags($0.tags) == key }?.id
                 let dup = existing.map { st.picks.contains($0) } ?? false
-                if !randomRows.contains(row.id) && !dup && (row.multi || st.picks.isEmpty) {
+                if !dup && (row.multi || st.picks.isEmpty) {
                     let id = chipID(ri, key)
                     st.picks.append(id)
                     st.mode = .use

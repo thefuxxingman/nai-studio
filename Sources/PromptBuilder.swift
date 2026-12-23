@@ -139,42 +139,59 @@ enum PromptBuilder {
     }
 
     static func pool(_ row: Row, _ st: RowState?) -> [TagItem] {
-        guard let st, st.mode != .off else { return [] }
+        guard let st, st.on else { return [] }
         return st.picks.compactMap { id in row.items.first { $0.id == id } }
     }
 
-    /// 이번에 넣을 칩. 랜덤·순환은 소제목마다 하나씩 (여러 개 고르기가 꺼진 그룹은 전체에서 하나)
-    static func chosen(_ row: Row, _ st: RowState?, key: String, cycle: [String: Int], used: inout [String]) -> [TagItem] {
+    /// 이번에 넣을 칩 (고른 순서대로). 📌는 항상, 🎲 후보에서는 count개를 무작위·차례대로.
+    /// 돌려주는 Bool = 🎲에서 뽑혔는지
+    static func chosen(_ row: Row, _ st: RowState?, key: String, cycle: [String: Int], used: inout [String]) -> [(TagItem, Bool)] {
         let p = pool(row, st)
         guard let st, !p.isEmpty else { return [] }
-        if st.mode == .use { return row.multi ? p : [p[0]] }
-        let groups: [[TagItem]] = row.multi ? subs(p).map { s in p.filter { $0.sub == s } } : [p]
-        var out: [TagItem] = []
-        for (gi, items) in groups.enumerated() {
-            if st.mode == .random {
-                if let x = items.randomElement() { out.append(x) }
+        let cands = p.filter { st.rand.contains($0.id) }
+        var pickedRand = Set<String>()
+        if !cands.isEmpty {
+            let n = min(max(1, st.count), cands.count)
+            if st.draw == .cycle {
+                let start = (cycle[key] ?? 0) * n
+                for k in 0..<n { pickedRand.insert(cands[(start + k) % cands.count].id) }
+                if cands.count > n { used.append(key) }
             } else {
-                let k = row.multi ? "\(key).\(gi)" : key
-                out.append(items[(cycle[k] ?? 0) % items.count])
-                if items.count > 1 { used.append(k) }
+                for x in cands.shuffled().prefix(n) { pickedRand.insert(x.id) }
             }
         }
-        return out
+        return p.compactMap { it in
+            if !st.rand.contains(it.id) { return (it, false) }
+            return pickedRand.contains(it.id) ? (it, true) : nil
+        }
     }
 
-    /// 굴리지 않고 그대로 적은 표기 (Raw로 바꿀 때). 랜덤·순환은 ||a|b||로
+    /// 굴리지 않고 그대로 적은 표기 (Raw로 바꿀 때). 🎲 후보는 1개 뽑기면 ||a|b||, 여러 개면 그대로 나열
     static func groupText(_ row: Row, _ st: RowState?) -> [String] {
         let p = pool(row, st)
         guard let st, !p.isEmpty else { return [] }
         let w: (TagItem) -> String = { weighted($0.tags, st.weights[$0.id] ?? 1) }
-        if st.mode == .use { return (row.multi ? p : [p[0]]).map(w) }
-        let groups: [[TagItem]] = row.multi ? subs(p).map { s in p.filter { $0.sub == s } } : [p]
-        return groups.map { g in g.count == 1 ? w(g[0]) : "||" + g.map(w).joined(separator: "|") + "||" }
+        let fixed = p.filter { !st.rand.contains($0.id) }.map(w)
+        let cands = p.filter { st.rand.contains($0.id) }
+        if cands.count > 1 && st.count == 1 { return fixed + ["||" + cands.map(w).joined(separator: "|") + "||"] }
+        return fixed + cands.map(w)
     }
 
-    static func label(_ row: Row, _ it: TagItem, _ st: RowState?) -> String {
+    static func label(_ row: Row, _ it: TagItem, _ st: RowState?, random: Bool) -> String {
         let w = st?.weights[it.id] ?? 1
-        return "\(row.title): \(it.label.isEmpty ? it.tags : it.label)\(abs(w - 1) > 0.001 ? " ×" + fmt(w) : "")"
+        return (random ? "🎲 " : "") + "\(row.title): \(it.label.isEmpty ? it.tags : it.label)\(abs(w - 1) > 0.001 ? " ×" + fmt(w) : "")"
+    }
+
+    /// 랜덤 세트에서 이번 선택지
+    static func pickOption(_ set: RandomSet, cycle: [String: Int], used: inout [String]) -> SetOption? {
+        let opts = set.options.filter { $0.on && $0.parts.contains { !$0.tags.trimmingCharacters(in: .whitespaces).isEmpty } }
+        guard !opts.isEmpty else { return nil }
+        if set.draw == .cycle {
+            let k = "set.\(set.id)"
+            if opts.count > 1 { used.append(k) }
+            return opts[(cycle[k] ?? 0) % opts.count]
+        }
+        return opts.randomElement()
     }
 
     // MARK: 굴리기
@@ -189,13 +206,29 @@ enum PromptBuilder {
 
         for row in lib.rows where (row.target.isMain && !rc.mainRaw) || row.target == .neg {
             let st = rc.rows[row.id]
-            for it in chosen(row, st, key: "row.\(row.id)", cycle: lib.cycle, used: &used) {
-                labels.append(label(row, it, st))
+            for (it, r) in chosen(row, st, key: "row.\(row.id)", cycle: lib.cycle, used: &used) {
+                labels.append(label(row, it, st, random: r))
                 let t = weighted(it.tags, st?.weights[it.id] ?? 1)
                 switch row.target {
                 case .main: main.append(t)
                 case .mainEnd: end.append(t)
                 default: neg.append(t)
+                }
+            }
+        }
+
+        // 🎲 랜덤 세트: 선택지 하나를 통째로, 칸마다 나눠 넣는다
+        var setChar: [Int: [String]] = [:]
+        for set in rc.sets where set.on {
+            guard let opt = pickOption(set, cycle: lib.cycle, used: &used) else { continue }
+            labels.append("🎲 \(set.name): \(opt.title)")
+            for part in opt.parts {
+                let t = part.tags.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !t.isEmpty else { continue }
+                switch part.place {
+                case "main": main.append(t)
+                case "end": end.append(t)
+                default: if let i = part.charIndex { setChar[i, default: []].append(t) }
                 }
             }
         }
@@ -209,34 +242,42 @@ enum PromptBuilder {
                 if let c = lib.chars.first(where: { keys.contains(normTag($0.tag)) }) {
                     labels.append("\(i + 1): \(c.name.isEmpty ? c.tag : c.name)")
                 }
+                parts += setChar[i] ?? []
             } else {
                 parts = [s.gender]
                 var ids: [String] = []
+                var randomName = false
                 switch s.charMode {
                 case .off: ids = []
                 case .use: ids = Array(s.charPicks.prefix(1))
-                case .random: if let x = s.charPicks.randomElement() { ids = [x] }
+                case .random:
+                    if let x = s.charPicks.randomElement() { ids = [x] }
+                    randomName = s.charPicks.count > 1
                 case .cycle:
                     if !s.charPicks.isEmpty {
                         let k = "slot.\(s.id)"
                         ids = [s.charPicks[(lib.cycle[k] ?? 0) % s.charPicks.count]]
-                        used.append(k)
+                        if s.charPicks.count > 1 {
+                            used.append(k)
+                            randomName = true
+                        }
                     }
                 }
                 for id in ids {
                     if let c = lib.chars.first(where: { $0.id == id }) {
                         parts.append(c.tag)
                         parts.append(c.extra)
-                        labels.append("\(i + 1): \(c.name.isEmpty ? c.tag : c.name)")
+                        labels.append((randomName ? "🎲 " : "") + "\(i + 1): \(c.name.isEmpty ? c.tag : c.name)")
                     }
                 }
                 for row in lib.rows where row.target == .char {
                     let st = s.rows[row.id]
-                    for it in chosen(row, st, key: "slot.\(s.id).\(row.id)", cycle: lib.cycle, used: &used) {
-                        labels.append(label(row, it, st))
+                    for (it, r) in chosen(row, st, key: "slot.\(s.id).\(row.id)", cycle: lib.cycle, used: &used) {
+                        labels.append(label(row, it, st, random: r))
                         parts.append(weighted(it.tags, st?.weights[it.id] ?? 1))
                     }
                 }
+                parts += setChar[i] ?? []
                 parts.append(s.extra)
             }
             chars.append(parts)
@@ -251,6 +292,70 @@ enum PromptBuilder {
             cps.append(CharPrompt(prompt: join(chars[i]), uc: join([s.uc]), x: p?.0 ?? 0.5, y: p?.1 ?? 0.5, hasPos: p != nil))
         }
         return Composition(main: join(main + end), neg: join(neg), chars: cps, labels: labels, used: used)
+    }
+
+    // MARK: 🎲 랜덤 프리셋
+
+    /// 이번에 쓸 프리셋을 고르고, 캐릭터 이름 칸을 풀에서 바꿔 넣은 레시피를 돌려준다
+    static func presetRecipe(_ lib: Library, guardFree: Bool, cycle: [String: Int], used: inout [String], labels: inout [String]) -> (Preset, Recipe)? {
+        var list = lib.presets.filter(\.inRandom)
+        if guardFree {
+            list = list.filter { p in
+                guard let g = p.gen else { return true }
+                return g.width * g.height <= 1_048_576 && g.steps <= 28
+            }
+        }
+        guard !list.isEmpty else { return nil }
+        let p: Preset
+        if lib.rp.draw == .cycle {
+            p = list[(cycle["preset"] ?? 0) % list.count]
+            if list.count > 1 { used.append("preset") }
+        } else {
+            p = list.randomElement() ?? list[0]
+        }
+        labels.append("🎲 프리셋: \(p.name)")
+        var rc = p.recipe
+        let pool: [(PoolEntry, CharacterTag)] = lib.rp.pool.filter(\.on).compactMap { e in
+            lib.chars.first { $0.id == e.char }.map { (e, $0) }
+        }
+        guard lib.rp.swap, !pool.isEmpty else { return (p, rc) }
+        var order = Array(pool.indices)
+        if lib.rp.poolDraw == .cycle {
+            let start = cycle["pool"] ?? 0
+            order = pool.indices.map { (start + $0) % pool.count }
+        } else {
+            order.shuffle()
+        }
+        var k = 0
+        for i in rc.slots.indices {
+            let s = rc.slots[i]
+            let orig = i < p.swap.count ? p.swap[i] : ""
+            let named = s.raw ? !orig.isEmpty : (s.charMode != .off && !s.charPicks.isEmpty)
+            guard named else { continue }
+            let (e, c) = pool[order[k % pool.count]]
+            k += 1
+            let insert = [c.tag, c.extra, e.extra].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
+            if s.raw {
+                let key = normTag(orig)
+                var done = false
+                let out = units(s.extra).map { u -> String in
+                    if !done && normTag(u.weight == nil ? u.raw : u.text) == key {
+                        done = true
+                        return insert
+                    }
+                    return u.raw
+                }
+                rc.slots[i].extra = done ? out.joined(separator: ", ") : s.extra
+            } else {
+                rc.slots[i].charPicks = [c.id]
+                rc.slots[i].charMode = .use
+                let ex = e.extra.trimmingCharacters(in: .whitespaces)
+                if !ex.isEmpty { rc.slots[i].extra = ex + (s.extra.isEmpty ? "" : ", " + s.extra) }
+            }
+            labels.append("🎲 캐릭터 \(i + 1): \(c.name.isEmpty ? c.tag : c.name)")
+        }
+        if lib.rp.poolDraw == .cycle && k > 0 { used.append("pool") }
+        return (p, rc)
     }
 
     static func text(_ c: Composition) -> String {

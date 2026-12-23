@@ -19,6 +19,8 @@ struct RowSheet: View {
     @State private var showSettings = false
     /// 강도 편집 중인 칩 id
     @State private var weightFor: String?
+    /// 탭하면 🎲 랜덤 후보로 (false면 📌 고정)
+    @State private var brushRandom = false
 
     var body: some View {
         NavigationStack {
@@ -62,12 +64,23 @@ struct RowSheet: View {
         }
     }
 
-    private var modeBinding: Binding<PickMode> {
+    private func stBinding<T>(_ kp: WritableKeyPath<RowState, T>) -> Binding<T> {
         Binding(
-            get: { store.state(rowID, scope).mode },
-            set: { m in
+            get: { store.state(rowID, scope)[keyPath: kp] },
+            set: { v in
                 var st = store.state(rowID, scope)
-                st.mode = m
+                st[keyPath: kp] = v
+                store.setState(rowID, scope, st)
+            }
+        )
+    }
+
+    private var onBinding: Binding<Bool> {
+        Binding(
+            get: { store.state(rowID, scope).on },
+            set: { v in
+                var st = store.state(rowID, scope)
+                st.mode = v ? .use : .off
                 store.setState(rowID, scope, st)
             }
         )
@@ -82,13 +95,31 @@ struct RowSheet: View {
         }
         List {
             Section {
-                Picker("방식", selection: modeBinding) {
-                    ForEach(PickMode.allCases) { Text($0.label).tag($0) }
+                Picker("탭하면", selection: $brushRandom) {
+                    Text("📌 고정으로").tag(false)
+                    Text("🎲 랜덤 후보로").tag(true)
                 }
                 .pickerStyle(.segmented)
-                Text(Self.modeHint(st.mode, multi: row.multi)).font(.caption).foregroundStyle(.secondary)
+                let nRand = st.picks.filter { st.rand.contains($0) }.count
+                if nRand > 0 {
+                    HStack {
+                        Picker("뽑기", selection: stBinding(\.draw)) {
+                            Text("무작위").tag(PickMode.random)
+                            Text("차례대로").tag(PickMode.cycle)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 170)
+                        Spacer()
+                        Stepper("🎲 \(st.count)개", value: stBinding(\.count), in: 1...max(1, nRand))
+                            .fixedSize()
+                    }
+                }
+                if !st.picks.isEmpty && !st.on {
+                    Toggle("이 그룹 쓰기", isOn: onBinding)
+                }
+                Text(summary(st)).font(.caption).foregroundStyle(.secondary)
             } footer: {
-                Text("→ \(whereText)" + (row.hint.isEmpty ? "" : " · " + row.hint))
+                Text("→ \(whereText)" + (row.hint.isEmpty ? "" : " · " + row.hint) + " · 칩을 길게 누르면 강도·📌/🎲·옮기기")
             }
 
             ForEach(Self.grouped(matched)) { g in
@@ -172,22 +203,58 @@ struct RowSheet: View {
         }
     }
 
+    private func summary(_ st: RowState) -> String {
+        let fixed = st.picks.filter { !st.rand.contains($0) }.count
+        let rand = st.picks.filter { st.rand.contains($0) }.count
+        if st.picks.isEmpty { return "고른 칩이 없어요" }
+        if !st.on { return "꺼 둠 (고른 칩은 남아 있어요)" }
+        var parts: [String] = []
+        if fixed > 0 { parts.append("📌 \(fixed)개는 항상") }
+        if rand > 0 { parts.append("🎲 \(rand)개 중 \(min(st.count, rand))개를 \(st.draw == .cycle ? "차례대로" : "무작위로")") }
+        return parts.joined(separator: " · ")
+    }
+
     private func chip(_ it: TagItem, _ st: RowState) -> some View {
-        let on = st.picks.contains(it.id) && st.mode != .off
+        let on = st.picks.contains(it.id) && st.on
         let w = st.weights[it.id] ?? 1
-        return TagChip(item: it, on: on, weight: w)
-            .onTapGesture { store.toggle(it.id, in: rowID, scope) }
+        let sideRows = store.lib.rows.filter { r in
+            guard let me = store.lib.rows.first(where: { $0.id == rowID }) else { return false }
+            return r.id != rowID && (r.target == .char) == (me.target == .char)
+        }
+        return TagChip(item: it, on: on, weight: w, random: st.rand.contains(it.id))
+            .onTapGesture { store.tap(it.id, in: rowID, scope, random: brushRandom) }
             .onLongPressGesture(minimumDuration: 0.35) { weightFor = it.id }
             .sensoryFeedback(.impact(weight: .light), trigger: weightFor == it.id) { _, new in new }
             .popover(isPresented: Binding(get: { weightFor == it.id }, set: { if !$0 { weightFor = nil } })) {
                 WeightEditor(
                     item: it,
                     weight: Binding(get: { store.state(rowID, scope).weights[it.id] ?? 1 }, set: { setWeight(it.id, $0) }),
+                    kind: Binding(
+                        get: {
+                            let s = store.state(rowID, scope)
+                            return !s.picks.contains(it.id) ? 0 : (s.rand.contains(it.id) ? 2 : 1)
+                        },
+                        set: { setKind(it.id, $0) }
+                    ),
+                    groups: sideRows.map { ($0.id, $0.title) },
+                    onMove: { to in weightFor = nil; store.moveItem(it.id, from: rowID, to: to) },
                     onEdit: { weightFor = nil; editing = it },
                     onDelete: { weightFor = nil; deleteItem(it.id) }
                 )
                 .presentationCompactAdaptation(.popover)
             }
+    }
+
+    /// 0 = 안 고름, 1 = 📌, 2 = 🎲
+    private func setKind(_ id: String, _ k: Int) {
+        var st = store.state(rowID, scope)
+        st.picks.removeAll { $0 == id && k == 0 }
+        st.rand.removeAll { $0 == id }
+        if k > 0 && !st.picks.contains(id) { st.picks.append(id) }
+        if k == 2 { st.rand.append(id) }
+        if k == 0 { st.weights[id] = nil }
+        if st.picks.isEmpty { st.mode = .off } else if st.mode == .off { st.mode = .use }
+        store.setState(rowID, scope, st)
     }
 
     private func dictChip(_ t: DictTag, _ row: Row, _ st: RowState) -> some View {
@@ -196,10 +263,13 @@ struct RowSheet: View {
         let on = item.map { st.picks.contains($0.id) } ?? false
         return DictChip(tag: t, on: on)
             .onTapGesture {
-                if let item, on {
-                    store.toggle(item.id, in: rowID, scope)
+                if let item {
+                    store.tap(item.id, in: rowID, scope, random: brushRandom)
                 } else {
                     store.addTag(t.name, category: t.category, sub: Classifier.leaf(db.pathName(t)), to: rowID, scope)
+                    if brushRandom, let new = store.lib.rows.first(where: { $0.id == rowID })?.items.last {
+                        store.tap(new.id, in: rowID, scope, random: true)
+                    }
                 }
             }
             .contextMenu {
@@ -225,6 +295,7 @@ struct RowSheet: View {
         // 이 칩을 고른 모든 칸에서 빼기
         func strip(_ st: inout RowState) {
             st.picks.removeAll { $0 == id }
+            st.rand.removeAll { $0 == id }
             st.weights[id] = nil
             if st.picks.isEmpty { st.mode = .off }
         }
@@ -239,6 +310,11 @@ struct RowSheet: View {
 struct WeightEditor: View {
     let item: TagItem
     @Binding var weight: Double
+    /// 0 = 안 고름, 1 = 📌 고정, 2 = 🎲 랜덤 후보
+    @Binding var kind: Int
+    /// 옮길 수 있는 그룹 (id, 이름)
+    var groups: [(String, String)] = []
+    var onMove: (String) -> Void = { _ in }
     var onEdit: () -> Void
     var onDelete: () -> Void
     @Environment(TagDB.self) private var db
@@ -254,7 +330,14 @@ struct WeightEditor: View {
                 let ko = ChipText.ko(item, db)
                 if !ko.isEmpty { Text(ko).font(.caption).foregroundStyle(.secondary) }
             }
+            Picker("종류", selection: $kind) {
+                Text("안 고름").tag(0)
+                Text("📌 고정").tag(1)
+                Text("🎲 랜덤").tag(2)
+            }
+            .pickerStyle(.segmented)
             HStack(spacing: 8) {
+                Text("강도").font(.subheadline)
                 Slider(value: $weight, in: -5...5, step: 0.05)
                 TextField("1", text: $text)
                     .keyboardType(.numbersAndPunctuation)
@@ -276,7 +359,7 @@ struct WeightEditor: View {
                 }
             }
             Text(PromptHighlight.attributed(PromptBuilder.weighted(ChipText.en(item), weight)))
-                .font(.caption.monospaced())
+                .font(.caption)
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
@@ -284,6 +367,12 @@ struct WeightEditor: View {
             HStack {
                 Button { onEdit() } label: { Label("편집", systemImage: "pencil") }
                 Spacer()
+                if !groups.isEmpty {
+                    Menu {
+                        ForEach(groups.indices, id: \.self) { i in Button(groups[i].1) { onMove(groups[i].0) } }
+                    } label: { Label("옮기기", systemImage: "arrow.right.square") }
+                    Spacer()
+                }
                 Button(role: .destructive) { onDelete() } label: { Label("삭제", systemImage: "trash") }
             }
             .font(.subheadline)

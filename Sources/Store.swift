@@ -123,14 +123,74 @@ final class Store {
         var st = state(rowID, scope)
         if let k = st.picks.firstIndex(of: itemID) {
             st.picks.remove(at: k)
+            st.rand.removeAll { $0 == itemID }
             st.weights[itemID] = nil
-        } else if row.multi || st.mode == .random || st.mode == .cycle {
+        } else if row.multi {
             st.picks.append(itemID)
         } else {
             st.picks = [itemID]
+            st.rand = []
         }
         if st.picks.isEmpty { st.mode = .off } else if st.mode == .off { st.mode = .use }
         setState(rowID, scope, st)
+    }
+
+    /// 그룹 시트에서 칩을 탭: 붓(📌/🎲)대로 고르고, 같은 붓으로 다시 탭하면 해제, 다른 붓이면 종류만 바꾼다
+    func tap(_ itemID: String, in rowID: String, _ scope: Scope, random: Bool) {
+        guard let ri = rowIndex(rowID) else { return }
+        var st = state(rowID, scope)
+        if st.picks.contains(itemID) {
+            let isRand = st.rand.contains(itemID)
+            if isRand == random {
+                st.picks.removeAll { $0 == itemID }
+                st.rand.removeAll { $0 == itemID }
+                st.weights[itemID] = nil
+            } else if random {
+                st.rand.append(itemID)
+            } else {
+                st.rand.removeAll { $0 == itemID }
+            }
+        } else {
+            if !lib.rows[ri].multi && !random { st.picks.removeAll { !st.rand.contains($0) } }
+            st.picks.append(itemID)
+            if random { st.rand.append(itemID) }
+        }
+        if st.picks.isEmpty { st.mode = .off } else if st.mode == .off { st.mode = .use }
+        setState(rowID, scope, st)
+    }
+
+    /// 칩을 같은 쪽(메인/캐릭터)의 다른 그룹으로 옮긴다. 모든 칸의 선택도 따라간다
+    func moveItem(_ itemID: String, from: String, to: String) {
+        guard from != to, let fi = rowIndex(from), let ti = rowIndex(to),
+              let it = lib.rows[fi].items.first(where: { $0.id == itemID }) else { return }
+        let key = Seed.normTags(it.tags)
+        var destID = it.id
+        if let same = lib.rows[ti].items.first(where: { Seed.normTags($0.tags) == key }) {
+            destID = same.id
+        } else {
+            var copy = it
+            if lib.rows[ti].items.contains(where: { $0.id == copy.id }) { copy.id = UUID().uuidString }
+            destID = copy.id
+            lib.rows[ti].items.append(copy)
+        }
+        func carry(_ states: inout [String: RowState]) {
+            guard var src = states[from], src.picks.contains(itemID) else { return }
+            let r = src.rand.contains(itemID), w = src.weights[itemID]
+            src.picks.removeAll { $0 == itemID }
+            src.rand.removeAll { $0 == itemID }
+            src.weights[itemID] = nil
+            if src.picks.isEmpty { src.mode = .off }
+            states[from] = src
+            var dst = states[to] ?? RowState()
+            if !dst.picks.contains(destID) { dst.picks.append(destID) }
+            if r && !dst.rand.contains(destID) { dst.rand.append(destID) }
+            if let w { dst.weights[destID] = w }
+            if dst.mode == .off { dst.mode = .use }
+            states[to] = dst
+        }
+        carry(&lib.recipe.rows)
+        for i in lib.recipe.slots.indices { carry(&lib.recipe.slots[i].rows) }
+        lib.rows[fi].items.removeAll { $0.id == itemID }
     }
 
     /// 사전 태그를 그룹의 칩으로 추가하고 고른다 (이미 있으면 고르기만). sub = 소제목

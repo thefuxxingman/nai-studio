@@ -28,42 +28,52 @@ struct LibraryView: View {
             List {
                 Section {
                     HStack {
-                        TextField("지금 장면을 프리셋으로", text: $presetName)
+                        TextField("지금 구성을 프리셋으로", text: $presetName)
                         Button("저장") {
                             let name = presetName.trimmingCharacters(in: .whitespaces)
-                            store.lib.presets.append(Preset(name: name.isEmpty ? "프리셋 \(store.lib.presets.count + 1)" : name, recipe: store.lib.recipe))
+                            let p = PresetMaker.fromCurrent(name: name.isEmpty ? "프리셋 \(store.lib.presets.count + 1)" : name, lib: store.lib, db: tagDB.ready ? tagDB : nil)
+                            store.lib.presets.append(p)
                             presetName = ""
                             gen.message = "프리셋을 저장했어요"
                         }
                     }
                     ForEach(store.lib.presets) { p in
-                        Button { loadPreset = p } label: { Text(p.name).foregroundStyle(Color.primary) }
-                            .swipeActions(edge: .leading) {
-                                Button("덮어쓰기") { overwritePreset = p }.tint(.orange)
+                        Button { loadPreset = p } label: {
+                            HStack(spacing: 10) {
+                                PresetThumb(preset: p)
+                                    .frame(width: 32, height: 46)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(p.name).foregroundStyle(Color.primary)
+                                    if let g = p.gen { Text("\(g.width)×\(g.height) · \(g.steps)스텝").font(.caption2).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                                if p.inRandom { Text("🎲").font(.caption) }
                             }
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button("덮어쓰기") { overwritePreset = p }.tint(.orange)
+                            Button(p.inRandom ? "랜덤 빼기" : "랜덤 넣기") {
+                                if let i = store.lib.presets.firstIndex(where: { $0.id == p.id }) { store.lib.presets[i].inRandom.toggle() }
+                            }
+                            .tint(Theme.accent)
+                        }
                     }
-                    .onDelete { store.lib.presets.remove(atOffsets: $0) }
+                    .onDelete { idx in
+                        for i in idx { PresetMaker.delete(store.lib.presets[i].id) }
+                        store.lib.presets.remove(atOffsets: idx)
+                    }
                     .onMove { store.lib.presets.move(fromOffsets: $0, toOffset: $1) }
                 } header: {
                     Text("프리셋")
                 } footer: {
-                    Text("메인·네거티브·캐릭터 칸·태그 그룹 선택을 통째로 저장해요. 왼쪽으로 밀면 삭제, 오른쪽으로 밀면 덮어쓰기")
-                }
-
-                Section("목록") {
-                    NavigationLink { CharactersView() } label: { LabeledContent("캐릭터", value: "\(store.lib.chars.count)") }
-                    NavigationLink { WildcardsView() } label: { LabeledContent("와일드카드", value: "\(store.lib.wild.count)") }
-                    NavigationLink { RowsManageView() } label: { LabeledContent("태그 그룹 관리", value: "\(store.lib.rows.count)") }
+                    Text("탭하면 편집 칸으로 불러와요 (고친 뒤 오른쪽으로 밀어 덮어쓰기). 🎲 표시는 랜덤 프리셋에 들어간 것. 사진으로 여러 개 만들기는 프롬프트 탭 › 🎲 랜덤에서")
                 }
 
                 Section {
-                    Button { importMode = .script; importing = true } label: {
-                        Label("유저스크립트 백업 가져오기", systemImage: "curlybraces")
-                    }
-                } header: {
-                    Text("가져오기")
-                } footer: {
-                    Text("이미지에서 프롬프트 가져오기는 프롬프트 탭 왼쪽 위 버튼으로 옮겼어요. 유저스크립트 백업은 캐릭터·카테고리·와일드카드·프리셋을 합쳐요")
+                    NavigationLink { CharactersView() } label: { LabeledContent("캐릭터", value: "\(store.lib.chars.count)") }
+                    NavigationLink { WildcardsView() } label: { LabeledContent("와일드카드 (텍스트용 __이름__)", value: "\(store.lib.wild.count)") }
+                    NavigationLink { RowsManageView() } label: { LabeledContent("태그 그룹 관리", value: "\(store.lib.rows.count)") }
                 }
 
                 Section("백업") {
@@ -74,8 +84,16 @@ struct LibraryView: View {
                         Label("앱 데이터 불러오기 (지금 것을 덮어씀)", systemImage: "square.and.arrow.down")
                     }
                 }
+
+                Section {
+                    Button { importMode = .script; importing = true } label: {
+                        Label("유저스크립트 백업 가져오기", systemImage: "curlybraces")
+                    }
+                } header: {
+                    Text("예전 데이터")
+                }
             }
-            .navigationTitle("보관함")
+            .navigationTitle("목록")
             .keyboardDone()
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { exportURL = store.exportFile() }
@@ -243,7 +261,7 @@ struct WildEditor: View {
             } header: { Text("이름") } footer: { Text(verbatim: "공백·밑줄 없이. 쓸 때는 __이름__") }
             Section("한 줄에 하나씩") {
                 TextEditor(text: b(\.text))
-                    .font(.body.monospaced())
+                    .font(.body)
                     .frame(minHeight: 260)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
