@@ -191,6 +191,9 @@ enum WeightColor {
     }
 
     static func color(_ w: Double) -> Color { Color(uiColor: ui(w)) }
+
+    /// 가중치를 닫는 '::' (NAI처럼 초록)
+    static let closeUI = UIColor.systemGreen.withAlphaComponent(0.45)
 }
 
 enum PromptHighlight {
@@ -213,14 +216,11 @@ enum PromptHighlight {
         base[.font] = font
         ts.setAttributes(base, range: full)
         for (all, inner, w) in spans(ts.string) {
-            let col = WeightColor.ui(w)
-            ts.addAttribute(.backgroundColor, value: col, range: inner)
-            let pre = NSRange(location: all.location, length: inner.location - all.location)
-            let suf = NSRange(location: NSMaxRange(inner), length: NSMaxRange(all) - NSMaxRange(inner))
-            for r in [pre, suf] where r.length > 0 {
-                ts.addAttribute(.foregroundColor, value: UIColor.secondaryLabel, range: r)
-                ts.addAttribute(.backgroundColor, value: col.withAlphaComponent(col.cgColor.alpha * 0.45), range: r)
-            }
+            // NAI처럼: 앞의 수치와 '::'까지 태그와 같은 색, 닫는 '::'는 초록
+            let head = NSRange(location: all.location, length: NSMaxRange(inner) - all.location)
+            let tail = NSRange(location: NSMaxRange(inner), length: NSMaxRange(all) - NSMaxRange(inner))
+            ts.addAttribute(.backgroundColor, value: WeightColor.ui(w), range: head)
+            if tail.length > 0 { ts.addAttribute(.backgroundColor, value: WeightColor.closeUI, range: tail) }
         }
         ts.endEditing()
     }
@@ -229,12 +229,10 @@ enum PromptHighlight {
     static func attributed(_ s: String) -> AttributedString {
         var a = AttributedString(s)
         for (all, inner, w) in spans(s) {
-            if let r = Range(inner, in: a) { a[r].backgroundColor = WeightColor.color(w) }
-            let pre = NSRange(location: all.location, length: inner.location - all.location)
-            let suf = NSRange(location: NSMaxRange(inner), length: NSMaxRange(all) - NSMaxRange(inner))
-            for x in [pre, suf] where x.length > 0 {
-                if let r = Range(x, in: a) { a[r].foregroundColor = .secondary }
-            }
+            let head = NSRange(location: all.location, length: NSMaxRange(inner) - all.location)
+            let tail = NSRange(location: NSMaxRange(inner), length: NSMaxRange(all) - NSMaxRange(inner))
+            if let r = Range(head, in: a) { a[r].backgroundColor = WeightColor.color(w) }
+            if tail.length > 0, let r = Range(tail, in: a) { a[r].backgroundColor = Color(uiColor: WeightColor.closeUI) }
         }
         return a
     }
