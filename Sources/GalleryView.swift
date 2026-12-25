@@ -383,8 +383,9 @@ struct ImageViewer: View {
     @State private var inpaintSrc: InpaintSource?
     @State private var importing: ImportedPrompt?
     @State private var confirmDelete = false
-    @State private var dragY: CGFloat = 0
-    @State private var zoomed = false
+    /// 밀기 상태 (사진과 배경만 이걸 읽어서, 끄는 동안 화면 전체가 다시 그려지지 않게)
+    @State private var drag = ViewerDrag()
+    @State private var hideBars = false
     /// 필터가 걸린 채 열었을 때 그때 보이던 순서 (nil이면 전체)
     let ids: [String]?
 
@@ -416,22 +417,23 @@ struct ImageViewer: View {
     var body: some View {
         NavigationStack {
             let pages = self.list
-            GeometryReader { geo in
-                TabView(selection: $current) {
-                    ForEach(pages) { r in
-                        ZoomImage(id: r.id, isCurrent: r.id == current, zoomed: $zoomed).tag(r.id)
-                    }
+            TabView(selection: $current) {
+                ForEach(pages) { r in
+                    ZoomImage(
+                        id: r.id,
+                        isCurrent: r.id == current,
+                        drag: drag,
+                        infoShown: showInfo,
+                        onSwipe: swiped
+                    )
+                    .tag(r.id)
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .scaleEffect(dragY > 0 ? max(0.7, 1 - dragY / 1000) : 1)
-                .offset(y: showInfo ? -geo.size.height * 0.24 : dragY)
-                .animation(.spring(duration: 0.32), value: showInfo)
-                .simultaneousGesture(swipe)
             }
-            .background(Color.black.opacity(dragY > 0 ? max(0.15, 1 - dragY / 350) : 1).ignoresSafeArea())
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+            .background { ViewerBackdrop(drag: drag) }
             .onTapGesture { chrome.toggle() }
-            .onChange(of: current) { zoomed = false }
-            .toolbar(chrome ? .visible : .hidden, for: .navigationBar, .bottomBar)
+            .toolbar(chrome && !hideBars ? .visible : .hidden, for: .navigationBar, .bottomBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
@@ -496,36 +498,28 @@ struct ImageViewer: View {
         }
     }
 
-    /// 위로 밀면 정보, 아래로 밀면 닫기 (확대 중엔 안 함)
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 20)
-            .onChanged { v in
-                guard !zoomed, !showInfo else { return }
-                let dy = v.translation.height
-                guard abs(dy) > abs(v.translation.width) * 1.2 else { return }
-                dragY = dy < 0 ? dy * 0.35 : dy
+    /// 사진을 위아래로 밀었을 때
+    private func swiped(_ e: ViewerDrag.Event) {
+        switch e {
+        case .began:
+            hideBars = true
+        case .cancelled:
+            hideBars = false
+        case .info(let on):
+            hideBars = false
+            showInfo = on
+        case .close:
+            // 사진이 아래로 빠지며 사라진 뒤, 시트가 통째로 내려가는 애니메이션 없이 닫는다
+            withAnimation(.easeOut(duration: 0.18)) {
+                drag.y += 260
+                drag.closing = true
             }
-            .onEnded { v in
-                let dy = v.translation.height
-                let far = v.predictedEndTranslation.height
-                let vertical = abs(dy) > abs(v.translation.width) * 1.2
-                if showInfo && vertical && (dy > 60 || far > 200) {
-                    showInfo = false
-                    return
-                }
-                if !zoomed && !showInfo && vertical {
-                    if dy > 100 || far > 280 {
-                        dismiss()
-                        return
-                    }
-                    if dy < -40 || far < -180 {
-                        withAnimation(.spring(duration: 0.32)) { dragY = 0 }
-                        showInfo = true
-                        return
-                    }
-                }
-                withAnimation(.spring(duration: 0.3)) { dragY = 0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { gallery.viewing = nil }
             }
+        }
     }
 
     /// 이미지 파일의 NAI 메타데이터(없으면 기록된 프롬프트)로 가져오기 창을 연다
@@ -578,18 +572,61 @@ struct ImageViewer: View {
     }
 }
 
+/// 상세 화면에서 사진을 위아래로 미는 상태
+@Observable
+final class ViewerDrag {
+    var y: CGFloat = 0
+    var closing = false
+
+    enum Event {
+        case began, cancelled, close
+        case info(Bool)
+    }
+}
+
+/// 사진 뒤 검은 배경 (아래로 밀수록 옅어진다)
+struct ViewerBackdrop: View {
+    let drag: ViewerDrag
+
+    var body: some View {
+        let y = drag.y
+        Color.black
+            .opacity(drag.closing ? 0 : (y > 0 ? max(0, 1 - y / 320) : 1))
+            .ignoresSafeArea()
+    }
+}
+
+/// 지금 보는 사진만 손가락을 따라 움직인다
+struct DragFollow: ViewModifier {
+    let drag: ViewerDrag
+    let active: Bool
+    let lift: CGFloat
+
+    func body(content: Content) -> some View {
+        let y = active ? drag.y : 0
+        content
+            .scaleEffect(y > 0 ? max(0.6, 1 - y / 900) : 1)
+            .offset(y: active ? (lift != 0 ? lift : y) : 0)
+            .opacity(active && drag.closing ? 0 : 1)
+    }
+}
+
 struct ZoomImage: View {
     let id: String
     var isCurrent = true
-    @Binding var zoomed: Bool
+    let drag: ViewerDrag
+    var infoShown = false
+    var onSwipe: (ViewerDrag.Event) -> Void = { _ in }
     @Environment(Gallery.self) private var gallery
     @State private var img: UIImage?
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var dragBase: CGSize = .zero
+    /// 0 아직 모름, 1 위아래, 2 옆
+    @State private var axis = 0
 
-    private var drag: some Gesture {
+    private var pan: some Gesture {
         DragGesture()
             .onChanged { v in
                 offset = CGSize(width: dragBase.width + v.translation.width, height: dragBase.height + v.translation.height)
@@ -603,6 +640,40 @@ struct ZoomImage: View {
             .onEnded { _ in
                 base = scale
                 if scale <= 1.01 { reset() }
+            }
+    }
+
+    /// 위로 밀면 정보, 아래로 밀면 닫기. 사진이 움직여도 흔들리지 않게 화면 좌표로 잰다
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { v in
+                guard isCurrent, scale <= 1.01 else { return }
+                let dx = v.translation.width, dy = v.translation.height
+                if axis == 0 {
+                    axis = abs(dy) > abs(dx) ? 1 : 2
+                    if axis == 1 && !infoShown { onSwipe(.began) }
+                }
+                guard axis == 1, !infoShown else { return }
+                drag.y = dy < 0 ? dy * 0.3 : dy
+            }
+            .onEnded { v in
+                defer { axis = 0 }
+                guard isCurrent, axis == 1, scale <= 1.01 else { return }
+                let dy = v.translation.height
+                let far = v.predictedEndTranslation.height
+                if infoShown {
+                    if dy > 50 || far > 180 { onSwipe(.info(false)) }
+                    return
+                }
+                if dy > 90 || far > 260 {
+                    onSwipe(.close)
+                } else if dy < -30 || far < -160 {
+                    withAnimation(.spring(duration: 0.3)) { drag.y = 0 }
+                    onSwipe(.info(true))
+                } else {
+                    withAnimation(.spring(duration: 0.3, bounce: 0.15)) { drag.y = 0 }
+                    onSwipe(.cancelled)
+                }
             }
     }
 
@@ -627,8 +698,12 @@ struct ZoomImage: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .scaleEffect(scale)
             .offset(offset)
+            .modifier(DragFollow(drag: drag, active: isCurrent, lift: infoShown ? -geo.size.height * 0.24 : 0))
+            .animation(.spring(duration: 0.32), value: infoShown)
+            .contentShape(Rectangle())
             .gesture(pinch)
-            .simultaneousGesture(drag, including: scale > 1 ? .all : .subviews)
+            .simultaneousGesture(pan, including: scale > 1 ? .all : .subviews)
+            .simultaneousGesture(swipe, including: scale > 1.01 ? .subviews : .all)
             .onTapGesture(count: 2) {
                 if scale > 1 {
                     reset()
@@ -641,7 +716,6 @@ struct ZoomImage: View {
             }
         }
         .task(id: id) { img = await gallery.full(id) }
-        .onChange(of: scale) { if isCurrent { zoomed = scale > 1.01 } }
         .onChange(of: isCurrent) { if !isCurrent && scale > 1 { reset() } }
     }
 }

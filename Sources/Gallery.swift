@@ -76,6 +76,25 @@ final class Gallery {
         return await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: u.path) }.value
     }
 
+    /// 프리셋 이름이 바뀌면 그 프리셋으로 만든 사진의 기록도 바꾼다.
+    /// id가 없는 예전 기록은 예전 이름이 같은 것을 그 프리셋 것으로 본다
+    @discardableResult
+    func renamePreset(id: String, from old: String, to new: String) -> Int {
+        let head = "🎲 프리셋: "
+        let oldLabel = head + old
+        var n = 0
+        for i in items.indices {
+            let c = items[i].comp
+            let mine = c.presetID == id || (c.presetID == nil && c.labels.contains(oldLabel))
+            guard mine, let k = c.labels.firstIndex(where: { $0.hasPrefix(head) }) else { continue }
+            items[i].comp.labels[k] = head + new
+            items[i].comp.presetID = id
+            n += 1
+        }
+        if n > 0 { saveIndex() }
+        return n
+    }
+
     func toggleFav(_ id: String) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].fav.toggle()

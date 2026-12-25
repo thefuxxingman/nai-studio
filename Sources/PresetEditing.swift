@@ -6,7 +6,11 @@ import SwiftUI
 struct PresetEditor: View {
     @Environment(Store.self) private var store
     @Environment(TagDB.self) private var db
+    @Environment(Gallery.self) private var gallery
+    @Environment(Generator.self) private var gen
     let presetID: String
+    /// 화면을 열 때의 이름 (닫을 때 바뀌었으면 갤러리 기록도 바꾼다)
+    @State private var startName: String?
 
     private var index: Int? { store.lib.presets.firstIndex { $0.id == presetID } }
 
@@ -135,7 +139,22 @@ struct PresetEditor: View {
         .navigationTitle("프리셋 수정")
         .navigationBarTitleDisplayMode(.inline)
         .keyboardDone()
-        .onDisappear { refreshSwap() }
+        .onAppear {
+            if startName == nil { startName = store.lib.presets.first { $0.id == presetID }?.name }
+        }
+        .onDisappear {
+            refreshSwap()
+            renameRecords()
+        }
+    }
+
+    private func renameRecords() {
+        guard let old = startName, let now = store.lib.presets.first(where: { $0.id == presetID })?.name else { return }
+        let new = now.trimmingCharacters(in: .whitespaces)
+        guard !new.isEmpty, new != old else { return }
+        let n = gallery.renamePreset(id: presetID, from: old, to: new)
+        startName = new
+        if n > 0 { gen.message = "사진 \(n)장의 프리셋 이름도 '\(new)'(으)로 바꿨어요" }
     }
 
     private func makeRaw() {

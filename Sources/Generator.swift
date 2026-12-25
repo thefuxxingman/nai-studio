@@ -69,6 +69,7 @@ final class Generator {
                 c.labels = labels + c.labels
                 c.used += used
                 c.gen = p.gen
+                c.presetID = p.id
                 return c
             }
             presetWarning = lib.presets.contains(where: \.inRandom)

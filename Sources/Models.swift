@@ -558,6 +558,8 @@ struct Composition: Codable, Hashable {
     var used: [String]
     /// 랜덤 프리셋이면 그 원본 이미지 설정 (해상도·스텝 등)
     var gen: PresetGen? = nil
+    /// 랜덤 프리셋으로 만들었으면 그 프리셋 id (이름이 바뀌면 기록도 따라 바꾸려고)
+    var presetID: String? = nil
 }
 
 struct ImageRecord: Codable, Identifiable, Hashable {
