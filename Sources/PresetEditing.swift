@@ -28,6 +28,22 @@ struct PresetEditor: View {
         )
     }
 
+    /// 섹션 머리에 붙는 '와일드카드 넣기' 메뉴
+    @ViewBuilder
+    private func wildMenu(_ text: Binding<String>) -> some View {
+        if !store.lib.wild.isEmpty {
+            Menu {
+                ForEach(store.lib.wild) { w in
+                    let token = WildText.token(w.name)
+                    Button(token) { text.wrappedValue = WildText.append(text.wrappedValue, token) }
+                }
+            } label: {
+                Label("와일드카드", systemImage: "plus.rectangle.on.rectangle").font(.caption)
+            }
+            .textCase(nil)
+        }
+    }
+
     private static func posLabel(_ pos: String) -> String {
         guard let p = PromptBuilder.parsePos(pos) else { return "AI 선택" }
         return PosGrid.name(p.0, p.1)
@@ -55,7 +71,11 @@ struct PresetEditor: View {
                     Section {
                         PromptField(placeholder: "메인 프롬프트", text: pb(\.recipe.main, ""), lines: 3...20)
                     } header: {
-                        Text("메인")
+                        HStack {
+                            Text("메인")
+                            Spacer()
+                            wildMenu(pb(\.recipe.main, ""))
+                        }
                     }
                     ForEach(p.recipe.slots.indices, id: \.self) { k in
                         let s = p.recipe.slots[k]
@@ -84,6 +104,8 @@ struct PresetEditor: View {
                             HStack(spacing: 6) {
                                 GenderMark(gender: PromptBuilder.slotGender(s)).font(.caption)
                                 Text("캐릭터 \(k + 1)")
+                                Spacer()
+                                wildMenu(sb(s.id, \.extra, ""))
                             }
                         }
                     }
@@ -97,7 +119,11 @@ struct PresetEditor: View {
                     Section {
                         PromptField(placeholder: "네거티브 프롬프트", text: pb(\.recipe.neg, ""), lines: 2...14)
                     } header: {
-                        Text("네거티브")
+                        HStack {
+                            Text("네거티브")
+                            Spacer()
+                            wildMenu(pb(\.recipe.neg, ""))
+                        }
                     } footer: {
                         Text("캐릭터 이름 태그를 바꾸거나 지우면, 캐릭터 풀로 바꿔 넣을 칸도 그에 맞게 다시 정해져요")
                     }

@@ -383,6 +383,8 @@ struct ImageViewer: View {
     @State private var inpaintSrc: InpaintSource?
     @State private var importing: ImportedPrompt?
     @State private var confirmDelete = false
+    @State private var dragY: CGFloat = 0
+    @State private var zoomed = false
     /// 필터가 걸린 채 열었을 때 그때 보이던 순서 (nil이면 전체)
     let ids: [String]?
 
@@ -401,26 +403,59 @@ struct ImageViewer: View {
         return ids.compactMap { map[$0] }
     }
 
+    /// 위쪽 가운데 칩: 프리셋 이름, 캐릭터 이름
+    private func topChips(_ r: ImageRecord) -> [String] {
+        var out: [String] = []
+        if let p = r.comp.labels.map(GalleryView.plain).first(where: { $0.hasPrefix("프리셋: ") }) {
+            out.append(String(p.dropFirst("프리셋: ".count)))
+        }
+        for c in GalleryView.chars(r) where !out.contains(c) { out.append(c) }
+        return out
+    }
+
     var body: some View {
         NavigationStack {
             let pages = self.list
-            TabView(selection: $current) {
-                ForEach(pages) { r in
-                    ZoomImage(id: r.id).tag(r.id)
+            GeometryReader { geo in
+                TabView(selection: $current) {
+                    ForEach(pages) { r in
+                        ZoomImage(id: r.id, isCurrent: r.id == current, zoomed: $zoomed).tag(r.id)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .scaleEffect(dragY > 0 ? max(0.7, 1 - dragY / 1000) : 1)
+                .offset(y: showInfo ? -geo.size.height * 0.24 : dragY)
+                .animation(.spring(duration: 0.32), value: showInfo)
+                .simultaneousGesture(swipe)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .background(Color.black.ignoresSafeArea())
+            .background(Color.black.opacity(dragY > 0 ? max(0.15, 1 - dragY / 350) : 1).ignoresSafeArea())
             .onTapGesture { chrome.toggle() }
+            .onChange(of: current) { zoomed = false }
             .toolbar(chrome ? .visible : .hidden, for: .navigationBar, .bottomBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItem(placement: .principal) {
-                    if let i = pages.firstIndex(where: { $0.id == current }) {
-                        Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터")).font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: 2) {
+                        if let r = rec {
+                            let chips = topChips(r)
+                            if !chips.isEmpty {
+                                HStack(spacing: 4) {
+                                    ForEach(Array(chips.prefix(3).enumerated()), id: \.offset) { _, c in
+                                        Chip(text: c, small: true)
+                                    }
+                                }
+                                .frame(maxWidth: 230)
+                            }
+                        }
+                        if let i = pages.firstIndex(where: { $0.id == current }) {
+                            Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터")).font(.caption2).foregroundStyle(.secondary)
+                        }
                     }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { importPrompt() } label: { Label("이 프롬프트 가져오기", systemImage: "text.badge.plus") }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { gallery.toggleFav(current) } label: {
@@ -429,7 +464,7 @@ struct ImageViewer: View {
                     Spacer()
                     Button { save() } label: { Label("저장", systemImage: "square.and.arrow.down") }.disabled(saving)
                     Spacer()
-                    Button { importPrompt() } label: { Label("이 프롬프트 가져오기", systemImage: "text.badge.plus") }
+                    Button { showInfo = true } label: { Label("정보", systemImage: "info.circle") }
                     Spacer()
                     Button {
                         let id = current
@@ -439,23 +474,58 @@ struct ImageViewer: View {
                     } label: { Label("인페인트", systemImage: "paintbrush.pointed") }
                     .disabled(gen.busy)
                     Spacer()
-                    Menu {
-                        Button { showInfo = true } label: { Label("정보", systemImage: "info.circle") }
-                        Button(role: .destructive) { confirmDelete = true } label: { Label("삭제", systemImage: "trash") }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Label("삭제", systemImage: "trash").foregroundStyle(.red)
                     }
+                    .tint(.red)
                 }
             }
             .sheet(isPresented: $showInfo) {
-                if let r = rec { InfoSheet(rec: r) }
+                if let r = rec {
+                    InfoSheet(rec: r)
+                        .presentationDetents([.medium, .large])
+                        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                }
             }
             .sheet(item: $importing) { p in ImportSheet(prompt: p) { dismiss() } }
             .confirmationDialog("이 이미지를 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("지우기", role: .destructive) { deleteCurrent() }
             }
             .fullScreenCover(item: $inpaintSrc) { src in InpaintView(source: src) }
+            .containerBackground(.clear, for: .navigation)
         }
+    }
+
+    /// 위로 밀면 정보, 아래로 밀면 닫기 (확대 중엔 안 함)
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 20)
+            .onChanged { v in
+                guard !zoomed, !showInfo else { return }
+                let dy = v.translation.height
+                guard abs(dy) > abs(v.translation.width) * 1.2 else { return }
+                dragY = dy < 0 ? dy * 0.35 : dy
+            }
+            .onEnded { v in
+                let dy = v.translation.height
+                let far = v.predictedEndTranslation.height
+                let vertical = abs(dy) > abs(v.translation.width) * 1.2
+                if showInfo && vertical && (dy > 60 || far > 200) {
+                    showInfo = false
+                    return
+                }
+                if !zoomed && !showInfo && vertical {
+                    if dy > 100 || far > 280 {
+                        dismiss()
+                        return
+                    }
+                    if dy < -40 || far < -180 {
+                        withAnimation(.spring(duration: 0.32)) { dragY = 0 }
+                        showInfo = true
+                        return
+                    }
+                }
+                withAnimation(.spring(duration: 0.3)) { dragY = 0 }
+            }
     }
 
     /// 이미지 파일의 NAI 메타데이터(없으면 기록된 프롬프트)로 가져오기 창을 연다
@@ -510,6 +580,8 @@ struct ImageViewer: View {
 
 struct ZoomImage: View {
     let id: String
+    var isCurrent = true
+    @Binding var zoomed: Bool
     @Environment(Gallery.self) private var gallery
     @State private var img: UIImage?
     @State private var scale: CGFloat = 1
@@ -569,6 +641,8 @@ struct ZoomImage: View {
             }
         }
         .task(id: id) { img = await gallery.full(id) }
+        .onChange(of: scale) { if isCurrent { zoomed = scale > 1.01 } }
+        .onChange(of: isCurrent) { if !isCurrent && scale > 1 { reset() } }
     }
 }
 

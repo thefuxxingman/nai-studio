@@ -48,8 +48,10 @@ struct PromptView: View {
         case presets
         case add(Scope, [Target])
         case settings
+        case wild(String)
         var id: String {
             switch self {
+            case .wild(let s): return "wild." + s
             case .set(let s): return "set." + s
             case .presets: return "presets"
             case .add(let sc, let t):
@@ -135,6 +137,21 @@ struct PromptView: View {
                                 openSet: { psheet = .set($0) },
                                 openPresets: { psheet = .presets }
                             )
+                        }
+                    }
+
+                    Section {
+                        header("wild") {
+                            HStack(spacing: 8) {
+                                Text("🃏 와일드카드").font(.headline)
+                                if !open.contains("wild") {
+                                    Text(store.lib.wild.isEmpty ? "없음" : store.lib.wild.map { WildText.token($0.name) }.joined(separator: " "))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                        if open.contains("wild") {
+                            WildcardSectionBody { psheet = .wild($0) }
                         }
                     }
 
@@ -387,6 +404,11 @@ struct PromptView: View {
         case .settings:
             NavigationStack {
                 GenSettingsForm()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { psheet = nil } } }
+            }
+        case .wild(let id):
+            NavigationStack {
+                WildcardEditor(wildID: id)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { psheet = nil } } }
             }
         }

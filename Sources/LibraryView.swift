@@ -74,7 +74,7 @@ struct LibraryView: View {
 
                 Section {
                     NavigationLink { CharactersView() } label: { LabeledContent("캐릭터", value: "\(store.lib.chars.count)") }
-                    NavigationLink { WildcardsView() } label: { LabeledContent("와일드카드 (텍스트용 __이름__)", value: "\(store.lib.wild.count)") }
+                    NavigationLink { WildcardsView() } label: { LabeledContent("와일드카드", value: "\(store.lib.wild.count)") }
                     NavigationLink { RowsManageView() } label: { LabeledContent("태그 그룹 관리", value: "\(store.lib.rows.count)") }
                 }
 
@@ -212,65 +212,6 @@ struct CharEditor: View {
             } header: { Text("항상 같이 붙일 태그") } footer: { Text("기본 의상을 확실히 잡고 싶을 때 등") }
         }
         .navigationTitle("캐릭터")
-        .keyboardDone()
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct WildcardsView: View {
-    @Environment(Store.self) private var store
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(store.lib.wild) { w in
-                    NavigationLink { WildEditor(wildID: w.id) } label: {
-                        VStack(alignment: .leading) {
-                            Text(verbatim: "__\(w.name)__").font(.body.monospaced())
-                            Text("\(w.text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.hasPrefix("#") }.count)줄")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .onDelete { store.lib.wild.remove(atOffsets: $0) }
-            } footer: {
-                Text(verbatim: "칩이나 기본 프롬프트 어디에든 __이름__을 쓰면 목록에서 한 줄이 무작위로 들어가요. ||a|b||도 돼요")
-            }
-        }
-        .navigationTitle("와일드카드")
-        .toolbar {
-            Button { store.lib.wild.append(Wildcard(name: "새이름\(store.lib.wild.count + 1)", text: "")) } label: { Image(systemName: "plus") }
-        }
-    }
-}
-
-struct WildEditor: View {
-    @Environment(Store.self) private var store
-    let wildID: String
-
-    private func b(_ kp: WritableKeyPath<Wildcard, String>) -> Binding<String> {
-        Binding(
-            get: { store.lib.wild.first { $0.id == wildID }?[keyPath: kp] ?? "" },
-            set: { v in if let i = store.lib.wild.firstIndex(where: { $0.id == wildID }) { store.lib.wild[i][keyPath: kp] = v } }
-        )
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                TextField("이름", text: b(\.name))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-            } header: { Text("이름") } footer: { Text(verbatim: "공백·밑줄 없이. 쓸 때는 __이름__") }
-            Section("한 줄에 하나씩") {
-                TextEditor(text: b(\.text))
-                    .font(.body)
-                    .frame(minHeight: 260)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-            }
-        }
-        .navigationTitle("와일드카드")
         .keyboardDone()
         .navigationBarTitleDisplayMode(.inline)
     }

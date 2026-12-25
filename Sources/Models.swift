@@ -269,10 +269,58 @@ extension Slot {
     }
 }
 
+/// 와일드카드 카드 하나: 뽑히면 통째로 들어가는 태그 묶음
+struct WildOption: Codable, Identifiable, Hashable {
+    var id: String = UUID().uuidString
+    var tags: String
+    var on: Bool = true
+}
+
+extension WildOption {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        tags = c.v(.tags, "")
+        on = c.v(.on, true)
+    }
+}
+
+/// __이름__ 으로 쓰면 켜 둔 카드 중 하나가 무작위로 들어간다
 struct Wildcard: Codable, Identifiable, Hashable {
     var id: String = UUID().uuidString
     var name: String
-    var text: String
+    var cards: [WildOption] = []
+
+    var usable: [WildOption] { cards.filter { $0.on && !$0.tags.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+}
+
+extension Wildcard {
+    private enum Legacy: String, CodingKey { case text }
+
+    /// 예전 형식 (한 줄에 하나)
+    init(name: String, text: String) {
+        self.name = name
+        self.cards = Self.cards(fromText: text)
+    }
+
+    static func cards(fromText text: String) -> [WildOption] {
+        text.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .map { WildOption(tags: $0) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.v(.id, UUID().uuidString)
+        name = c.v(.name, "")
+        if let cs = try? c.decode([WildOption].self, forKey: .cards) {
+            cards = cs
+        } else {
+            let l = try decoder.container(keyedBy: Legacy.self)
+            cards = Self.cards(fromText: (try? l.decode(String.self, forKey: .text)) ?? "")
+        }
+    }
 }
 
 /// 지금 프롬프트 구성. 프리셋은 이걸 통째로 저장한다
@@ -467,6 +515,8 @@ struct Library: Codable {
     var recipe: Recipe
     var settings = GenSettings()
     var cycle: [String: Int] = [:]
+    /// 와일드카드로 뽑힌 태그와 같은 태그가 이미 있으면 지운다
+    var wildDedupe = true
 
     init(chars: [CharacterTag], rows: [Row], wild: [Wildcard], recipe: Recipe) {
         self.chars = chars
@@ -487,6 +537,7 @@ struct Library: Codable {
         recipe = try c.decode(Recipe.self, forKey: .recipe)
         settings = c.v(.settings, GenSettings())
         cycle = c.v(.cycle, [:])
+        wildDedupe = c.v(.wildDedupe, true)
     }
 }
 

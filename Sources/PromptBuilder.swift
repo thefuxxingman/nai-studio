@@ -32,17 +32,62 @@ enum PromptBuilder {
         return out
     }
 
+    /// 와일드카드에서 뽑힌 카드
+    struct WildPick {
+        let name: String
+        let tags: String
+    }
+
+    static let wildToken = try? NSRegularExpression(pattern: #"^__([\p{L}\p{N}-]+)__$"#)
+
     /// __이름__ 와일드카드와 ||a|b|| 랜덤을 푼다
     static func expand(_ s: String, wild: [Wildcard]) -> String {
+        var picks: [WildPick] = []
+        return expand(s, wild: wild, dedupe: false, picks: &picks)
+    }
+
+    /// __이름__ 와일드카드와 ||a|b|| 랜덤을 푼다. 뽑힌 카드는 picks에 남긴다.
+    /// dedupe면 카드로 들어온 태그와 같은 태그를 이 텍스트의 다른 자리에서 지운다
+    static func expand(_ s: String, wild: [Wildcard], dedupe: Bool, picks: inout [WildPick]) -> String {
         var t = s
+        // 1) 따로 쓴 __이름__ 칸은 카드 하나를 통째로 넣는다
+        if t.contains("__") {
+            var parts: [(String, String, Bool)] = []   // (원문, 비교 키, 카드에서 왔는지)
+            func key(_ u: Unit) -> String { normTag(u.weight == nil ? u.raw : u.text) }
+            for u in units(t) {
+                let ns = u.raw as NSString
+                if u.weight == nil, u.options == nil,
+                   let m = wildToken?.firstMatch(in: u.raw, range: NSRange(location: 0, length: ns.length)),
+                   let w = wild.first(where: { $0.name == ns.substring(with: m.range(at: 1)) }) {
+                    guard let card = w.usable.randomElement() else { continue }
+                    picks.append(WildPick(name: w.name, tags: card.tags))
+                    for cu in units(card.tags) { parts.append((cu.raw, key(cu), true)) }
+                } else {
+                    parts.append((u.raw, key(u), false))
+                }
+            }
+            if dedupe {
+                let fromCards = Set(parts.filter { $0.2 }.map { $0.1 })
+                var seen: Set<String> = []
+                parts = parts.filter { p in
+                    if p.2 {
+                        if seen.contains(p.1) { return false }
+                        seen.insert(p.1)
+                        return true
+                    }
+                    return !fromCards.contains(p.1)
+                }
+            }
+            t = parts.map { $0.0 }.joined(separator: ", ")
+        }
+        // 2) 가중치·랜덤 블록 안이나 카드 안에 든 것
         for _ in 0..<12 {
             let before = t
             t = replace(t, #"__([\p{L}\p{N}-]+)__"#) { g in
                 guard let w = wild.first(where: { $0.name == g[1] }) else { return g[0] }
-                let lines = w.text.components(separatedBy: "\n")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-                return lines.randomElement() ?? ""
+                guard let card = w.usable.randomElement() else { return "" }
+                picks.append(WildPick(name: w.name, tags: card.tags))
+                return card.tags.replacingOccurrences(of: "\n", with: ", ")
             }
             t = replace(t, #"\|\|((?:[^|]|\|(?!\|))*)\|\|"#) { g in
                 g[1].components(separatedBy: "|").randomElement() ?? ""
@@ -283,15 +328,26 @@ enum PromptBuilder {
             chars.append(parts)
         }
 
-        let join: ([String]) -> String = { parts in
-            clean(expand(parts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: ", "), wild: lib.wild))
+        func join(_ parts: [String], _ place: String) -> String {
+            var got: [WildPick] = []
+            let text = parts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: ", ")
+            let out = clean(expand(text, wild: lib.wild, dedupe: lib.wildDedupe, picks: &got))
+            for g in got {
+                let tags = g.tags.replacingOccurrences(of: "\n", with: ", ").trimmingCharacters(in: .whitespacesAndNewlines)
+                labels.append("🎲 \(g.name)\(place.isEmpty ? "" : " (\(place))"): \(tags)")
+            }
+            return out
         }
+        let mainText = join(main + end, "")
         var cps: [CharPrompt] = []
         for (i, s) in rc.slots.enumerated() {
             let p = parsePos(s.pos)
-            cps.append(CharPrompt(prompt: join(chars[i]), uc: join([s.uc]), x: p?.0 ?? 0.5, y: p?.1 ?? 0.5, hasPos: p != nil))
+            let prompt = join(chars[i], "캐릭터 \(i + 1)")
+            let uc = join([s.uc], "캐릭터 \(i + 1) UC")
+            cps.append(CharPrompt(prompt: prompt, uc: uc, x: p?.0 ?? 0.5, y: p?.1 ?? 0.5, hasPos: p != nil))
         }
-        return Composition(main: join(main + end), neg: join(neg), chars: cps, labels: labels, used: used)
+        let negText = join(neg, "네거티브")
+        return Composition(main: mainText, neg: negText, chars: cps, labels: labels, used: used)
     }
 
     // MARK: 🎲 랜덤 프리셋

@@ -54,6 +54,7 @@ struct RootView: View {
         .overlay(alignment: .top) { ToastView() }
         .fullScreenCover(item: $gallery.viewing) { req in
             ImageViewer(startID: req.id, ids: req.ids)
+                .presentationBackground(.clear)
         }
         .onChange(of: phase) { _, p in
             if p != .active { store.saveNow() }

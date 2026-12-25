@@ -38,6 +38,7 @@ final class Generator {
         h.combine(store.lib.rows)
         h.combine(store.lib.chars)
         h.combine(store.lib.wild)
+        h.combine(store.lib.wildDedupe)
         h.combine(store.lib.rp)
         h.combine(store.lib.presets)
         return h.finalize()
