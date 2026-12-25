@@ -4,6 +4,8 @@ import UIKit
 
 struct ViewerRequest: Identifiable {
     let id: String
+    /// 갤러리에서 필터·정렬이 걸려 있을 때 보이던 순서. nil이면 전체 목록
+    var ids: [String]? = nil
 }
 
 final class ImageBox {

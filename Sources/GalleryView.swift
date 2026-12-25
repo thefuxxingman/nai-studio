@@ -323,7 +323,8 @@ struct GalleryView: View {
                 if selecting {
                     if sel.contains(r.id) { sel.remove(r.id) } else { sel.insert(r.id) }
                 } else {
-                    gallery.viewing = ViewerRequest(id: r.id)
+                    let shown = displayed.map(\.id)
+                    gallery.viewing = ViewerRequest(id: r.id, ids: shown == gallery.items.map(\.id) ? nil : shown)
                 }
             }
     }
@@ -382,17 +383,29 @@ struct ImageViewer: View {
     @State private var inpaintSrc: InpaintSource?
     @State private var importing: ImportedPrompt?
     @State private var confirmDelete = false
+    /// 필터가 걸린 채 열었을 때 그때 보이던 순서 (nil이면 전체)
+    let ids: [String]?
 
-    init(startID: String) {
+    init(startID: String, ids: [String]? = nil) {
         _current = State(initialValue: startID)
+        self.ids = ids
     }
 
     private var rec: ImageRecord? { gallery.record(current) }
 
+    /// 넘겨 볼 목록: 필터로 보던 것 중 아직 남아 있는 것, 아니면 전체
+    private var list: [ImageRecord] {
+        guard let ids else { return gallery.items }
+        var map: [String: ImageRecord] = [:]
+        for r in gallery.items { map[r.id] = r }
+        return ids.compactMap { map[$0] }
+    }
+
     var body: some View {
         NavigationStack {
+            let pages = self.list
             TabView(selection: $current) {
-                ForEach(gallery.items) { r in
+                ForEach(pages) { r in
                     ZoomImage(id: r.id).tag(r.id)
                 }
             }
@@ -405,8 +418,8 @@ struct ImageViewer: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItem(placement: .principal) {
-                    if let i = gallery.items.firstIndex(where: { $0.id == current }) {
-                        Text("\(i + 1) / \(gallery.items.count)").font(.caption).foregroundStyle(.secondary)
+                    if let i = pages.firstIndex(where: { $0.id == current }) {
+                        Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -477,9 +490,10 @@ struct ImageViewer: View {
     }
 
     private func neighbor(of id: String) -> String? {
-        guard let i = gallery.items.firstIndex(where: { $0.id == id }) else { return nil }
-        if i + 1 < gallery.items.count { return gallery.items[i + 1].id }
-        if i > 0 { return gallery.items[i - 1].id }
+        let pages = self.list
+        guard let i = pages.firstIndex(where: { $0.id == id }) else { return nil }
+        if i + 1 < pages.count { return pages[i + 1].id }
+        if i > 0 { return pages[i - 1].id }
         return nil
     }
 
