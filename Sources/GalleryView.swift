@@ -134,6 +134,7 @@ struct GalleryView: View {
     var body: some View {
         @Bindable var store = store
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     DisclosureGroup(isExpanded: $showStorage) {
@@ -197,6 +198,14 @@ struct GalleryView: View {
                     }
                 }
                 .padding(.bottom, 20)
+            }
+            // 상세 화면에서 넘긴 사진이 화면 밖이면 그 칸으로 (닫을 때 그리로 날아가게)
+            .onChange(of: gallery.focusID) { _, id in
+                guard let id else { return }
+                let screen = UIScreen.main.bounds.insetBy(dx: 0, dy: 60)
+                if let f = gallery.thumbFrames[id], screen.contains(f) { return }
+                proxy.scrollTo(id, anchor: .center)
+            }
             }
             .navigationTitle("갤러리")
             .navigationBarTitleDisplayMode(.inline)
@@ -297,7 +306,9 @@ struct GalleryView: View {
         Color.clear
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("galleryGrid")) } action: { frames.map[r.id] = $0 }
-            .overlay { ThumbView(id: r.id) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gallery.thumbFrames[r.id] = $0 }
+            .onDisappear { gallery.thumbFrames[r.id] = nil }
+            .overlay { ThumbView(id: r.id).opacity(gallery.flying == r.id ? 0 : 1) }
             .clipped()
             .overlay(alignment: .topLeading) {
                 if r.fav {
@@ -324,9 +335,10 @@ struct GalleryView: View {
                     if sel.contains(r.id) { sel.remove(r.id) } else { sel.insert(r.id) }
                 } else {
                     let shown = displayed.map(\.id)
-                    gallery.viewing = ViewerRequest(id: r.id, ids: shown == gallery.items.map(\.id) ? nil : shown)
+                    gallery.viewing = ViewerRequest(id: r.id, ids: shown == gallery.items.map(\.id) ? nil : shown, fromGrid: true)
                 }
             }
+            .id(r.id)
     }
 
     private var cleanTitle: String {
@@ -389,9 +401,14 @@ struct ImageViewer: View {
     /// 필터가 걸린 채 열었을 때 그때 보이던 순서 (nil이면 전체)
     let ids: [String]?
 
-    init(startID: String, ids: [String]? = nil) {
+    let fromGrid: Bool
+    /// 닫을 때 그리드 칸으로 날아가는 사진
+    @State private var fly: FlyImage.Shot?
+
+    init(startID: String, ids: [String]? = nil, fromGrid: Bool = false) {
         _current = State(initialValue: startID)
         self.ids = ids
+        self.fromGrid = fromGrid
     }
 
     private var rec: ImageRecord? { gallery.record(current) }
@@ -419,27 +436,34 @@ struct ImageViewer: View {
             let pages = self.list
             TabView(selection: $current) {
                 ForEach(pages) { r in
-                    ZoomImage(
-                        id: r.id,
-                        isCurrent: r.id == current,
-                        drag: drag,
-                        infoShown: showInfo,
-                        onSwipe: swiped
-                    )
-                    .tag(r.id)
+                    ZoomImage(id: r.id, isCurrent: r.id == current, drag: drag).tag(r.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { drag.size = $0 }
+            .gesture(VerticalSwipe(allow: { !drag.zoomed && fly == nil }, onChange: swipeChanged, onEnd: swipeEnded))
             .background { ViewerBackdrop(drag: drag) }
+            .overlay { if let fly { FlyImage(state: fly).ignoresSafeArea().allowsHitTesting(false) } }
             .onTapGesture { chrome.toggle() }
+            .onChange(of: current) {
+                drag.zoomed = false
+                if fromGrid { gallery.focusID = current }
+            }
+            .onChange(of: showInfo) {
+                withAnimation(.spring(duration: 0.35, bounce: 0)) { drag.lift = showInfo ? 1 : 0 }
+            }
             .toolbar(chrome && !hideBars ? .visible : .hidden, for: .navigationBar, .bottomBar)
+            .toolbarBackground(.hidden, for: .navigationBar, .bottomBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
+                        if let i = pages.firstIndex(where: { $0.id == current }) {
+                            Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터")).font(.caption2).foregroundStyle(.secondary)
+                        }
                         if let r = rec {
                             let chips = topChips(r)
                             if !chips.isEmpty {
@@ -450,9 +474,6 @@ struct ImageViewer: View {
                                 }
                                 .frame(maxWidth: 230)
                             }
-                        }
-                        if let i = pages.firstIndex(where: { $0.id == current }) {
-                            Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터")).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -498,28 +519,70 @@ struct ImageViewer: View {
         }
     }
 
-    /// 사진을 위아래로 밀었을 때
-    private func swiped(_ e: ViewerDrag.Event) {
-        switch e {
-        case .began:
-            hideBars = true
-        case .cancelled:
+    /// 위아래로 미는 중 (dy: 화면 기준 이동량)
+    private func swipeChanged(_ dy: CGFloat) {
+        guard !showInfo else { return }
+        if !drag.moving {
+            drag.moving = true
+            if dy > 0 { hideBars = true }
+        }
+        drag.y = dy < 0 ? dy * 0.5 : dy
+    }
+
+    /// 손을 뗐을 때 (vy: 속도)
+    private func swipeEnded(_ dy: CGFloat, _ vy: CGFloat) {
+        drag.moving = false
+        if showInfo {
+            if dy > 40 || vy > 500 { showInfo = false }
+            return
+        }
+        if dy > 90 || (dy > 15 && vy > 700) {
+            close()
+        } else if dy < -30 || vy < -500 {
+            withAnimation(.spring(duration: 0.35, bounce: 0)) { drag.y = 0 }
             hideBars = false
-        case .info(let on):
+            showInfo = true
+        } else {
+            withAnimation(.spring(duration: 0.3, bounce: 0.15)) { drag.y = 0 }
             hideBars = false
-            showInfo = on
-        case .close:
-            // 사진이 아래로 빠지며 사라진 뒤, 시트가 통째로 내려가는 애니메이션 없이 닫는다
+        }
+    }
+
+    /// 아래로 밀어 닫기: 그리드에서 열었으면 그 칸으로 날아가고, 아니면 아래로 빠지며 사라진다
+    private func close() {
+        let id = current
+        let screen = CGRect(origin: .zero, size: drag.size)
+        if fromGrid, let img = drag.image, let to = gallery.thumbFrames[id], screen.intersects(to), drag.size.width > 0 {
+            // 지금 화면에 보이는 사진 자리에서 시작
+            let fit = min(drag.size.width / max(img.size.width, 1), drag.size.height / max(img.size.height, 1))
+            let k = max(0.6, 1 - drag.y / 900)
+            let w = img.size.width * fit * k, h = img.size.height * fit * k
+            let from = CGRect(x: drag.size.width / 2 - w / 2, y: drag.size.height / 2 + drag.y - h / 2, width: w, height: h)
+            fly = FlyImage.Shot(image: img, rect: from)
+            drag.hidden = true
+            gallery.flying = id
+            DispatchQueue.main.async {
+                withAnimation(.spring(duration: 0.36, bounce: 0)) {
+                    fly?.rect = to
+                    drag.closing = true
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) { finishClose() }
+        } else {
             withAnimation(.easeOut(duration: 0.18)) {
                 drag.y += 260
                 drag.closing = true
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) { gallery.viewing = nil }
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { finishClose() }
         }
+    }
+
+    /// 시트가 통째로 내려가는 애니메이션 없이 닫는다
+    private func finishClose() {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { gallery.viewing = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { gallery.flying = nil }
     }
 
     /// 이미지 파일의 NAI 메타데이터(없으면 기록된 프롬프트)로 가져오기 창을 연다
@@ -576,12 +639,15 @@ struct ImageViewer: View {
 @Observable
 final class ViewerDrag {
     var y: CGFloat = 0
+    /// 0 그대로, 1 정보를 띄워 위로 올라간 상태
+    var lift: CGFloat = 0
     var closing = false
-
-    enum Event {
-        case began, cancelled, close
-        case info(Bool)
-    }
+    /// 날아가는 사진으로 바뀌어서 페이지 쪽 사진을 감출 때
+    var hidden = false
+    @ObservationIgnored var moving = false
+    @ObservationIgnored var zoomed = false
+    @ObservationIgnored var size: CGSize = .zero
+    @ObservationIgnored var image: UIImage?
 }
 
 /// 사진 뒤 검은 배경 (아래로 밀수록 옅어진다)
@@ -601,15 +667,103 @@ struct ViewerBackdrop: View {
 struct DragFollow: ViewModifier {
     let drag: ViewerDrag
     let active: Bool
-    let lift: CGFloat
+    let height: CGFloat
 
     func body(content: Content) -> some View {
         let y: CGFloat = active ? drag.y : 0
+        let lift: CGFloat = active ? drag.lift : 0
         let shrink: CGFloat = y > 0 ? max(0.6, 1 - y / 900) : 1
+        let gone = active && (drag.closing || drag.hidden)
         content
             .scaleEffect(shrink)
-            .offset(y: active ? (lift != 0 ? lift : y) : 0)
-            .opacity(active && drag.closing ? 0 : 1)
+            .offset(y: y - height * 0.24 * lift)
+            .opacity(gone ? 0 : 1)
+    }
+}
+
+/// 닫을 때 그리드 칸으로 날아가는 사진 (칸 모양에 맞춰 잘린다)
+struct FlyImage: View {
+    struct Shot {
+        let image: UIImage
+        var rect: CGRect
+    }
+    let state: Shot
+
+    var body: some View {
+        GeometryReader { geo in
+            let o = geo.frame(in: .global).origin
+            Image(uiImage: state.image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: state.rect.width, height: state.rect.height)
+                .clipped()
+                .position(x: state.rect.midX - o.x, y: state.rect.midY - o.y)
+        }
+    }
+}
+
+/// 위아래로 미는 것만 잡는 제스처 (옆으로 넘기기는 사진 넘김에 양보)
+struct VerticalSwipe: UIGestureRecognizerRepresentable {
+    var allow: () -> Bool
+    var onChange: (CGFloat) -> Void
+    var onEnd: (CGFloat, CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(self) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let g = UIPanGestureRecognizer()
+        g.maximumNumberOfTouches = 1
+        g.delegate = context.coordinator
+        return g
+    }
+
+    func updateUIGestureRecognizer(_ g: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.parent = self
+        let t = g.translation(in: nil)
+        switch g.state {
+        case .began:
+            context.coordinator.holdPaging(g)
+            onChange(t.y)
+        case .changed:
+            onChange(t.y)
+        case .ended:
+            onEnd(t.y, g.velocity(in: nil).y)
+        default:
+            onEnd(0, 0)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: VerticalSwipe
+
+        init(_ p: VerticalSwipe) { parent = p }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let p = g as? UIPanGestureRecognizer, parent.allow() else { return false }
+            let v = p.velocity(in: nil)
+            return abs(v.y) > abs(v.x) * 1.2
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        /// 위아래로 미는 동안 사진 넘김이 옆으로 흔들리지 않게, 이번 손가락의 넘김만 취소
+        func holdPaging(_ g: UIPanGestureRecognizer) {
+            guard let root = g.view else { return }
+            var v = root.hitTest(g.location(in: root), with: nil)
+            while let x = v {
+                if let sv = x as? UIScrollView, sv.isPagingEnabled {
+                    sv.panGestureRecognizer.isEnabled = false
+                    sv.panGestureRecognizer.isEnabled = true
+                    return
+                }
+                v = x.superview
+            }
+        }
     }
 }
 
@@ -617,16 +771,12 @@ struct ZoomImage: View {
     let id: String
     var isCurrent = true
     let drag: ViewerDrag
-    var infoShown = false
-    var onSwipe: (ViewerDrag.Event) -> Void = { _ in }
     @Environment(Gallery.self) private var gallery
     @State private var img: UIImage?
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var dragBase: CGSize = .zero
-    /// 0 아직 모름, 1 위아래, 2 옆
-    @State private var axis = 0
 
     private var pan: some Gesture {
         DragGesture()
@@ -642,40 +792,6 @@ struct ZoomImage: View {
             .onEnded { _ in
                 base = scale
                 if scale <= 1.01 { reset() }
-            }
-    }
-
-    /// 위로 밀면 정보, 아래로 밀면 닫기. 사진이 움직여도 흔들리지 않게 화면 좌표로 잰다
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { v in
-                guard isCurrent, scale <= 1.01 else { return }
-                let dx = v.translation.width, dy = v.translation.height
-                if axis == 0 {
-                    axis = abs(dy) > abs(dx) ? 1 : 2
-                    if axis == 1 && !infoShown { onSwipe(.began) }
-                }
-                guard axis == 1, !infoShown else { return }
-                drag.y = dy < 0 ? dy * 0.3 : dy
-            }
-            .onEnded { v in
-                defer { axis = 0 }
-                guard isCurrent, axis == 1, scale <= 1.01 else { return }
-                let dy = v.translation.height
-                let far = v.predictedEndTranslation.height
-                if infoShown {
-                    if dy > 50 || far > 180 { onSwipe(.info(false)) }
-                    return
-                }
-                if dy > 90 || far > 260 {
-                    onSwipe(.close)
-                } else if dy < -30 || far < -160 {
-                    withAnimation(.spring(duration: 0.3)) { drag.y = 0 }
-                    onSwipe(.info(true))
-                } else {
-                    withAnimation(.spring(duration: 0.3, bounce: 0.15)) { drag.y = 0 }
-                    onSwipe(.cancelled)
-                }
             }
     }
 
@@ -700,12 +816,10 @@ struct ZoomImage: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .scaleEffect(scale)
             .offset(offset)
-            .modifier(DragFollow(drag: drag, active: isCurrent, lift: infoShown ? -geo.size.height * 0.24 : 0))
-            .animation(.spring(duration: 0.32), value: infoShown)
+            .modifier(DragFollow(drag: drag, active: isCurrent, height: geo.size.height))
             .contentShape(Rectangle())
             .gesture(pinch)
             .simultaneousGesture(pan, including: scale > 1 ? .all : .subviews)
-            .simultaneousGesture(swipe, including: scale > 1.01 ? .subviews : .all)
             .onTapGesture(count: 2) {
                 if scale > 1 {
                     reset()
@@ -717,8 +831,18 @@ struct ZoomImage: View {
                 }
             }
         }
-        .task(id: id) { img = await gallery.full(id) }
-        .onChange(of: isCurrent) { if !isCurrent && scale > 1 { reset() } }
+        .task(id: id) {
+            img = await gallery.full(id)
+            if isCurrent { drag.image = img }
+        }
+        .onChange(of: isCurrent) {
+            if isCurrent {
+                drag.image = img
+            } else if scale > 1 {
+                reset()
+            }
+        }
+        .onChange(of: scale) { if isCurrent { drag.zoomed = scale > 1.01 } }
     }
 }
 

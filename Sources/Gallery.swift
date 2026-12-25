@@ -6,6 +6,8 @@ struct ViewerRequest: Identifiable {
     let id: String
     /// 갤러리에서 필터·정렬이 걸려 있을 때 보이던 순서. nil이면 전체 목록
     var ids: [String]? = nil
+    /// 갤러리 그리드에서 열었는지 (닫을 때 그 칸으로 날아간다)
+    var fromGrid = false
 }
 
 final class ImageBox {
@@ -16,6 +18,12 @@ final class ImageBox {
 final class Gallery {
     private(set) var items: [ImageRecord] = []
     var viewing: ViewerRequest?
+    /// 그리드 칸의 화면 위치 (상세 화면을 닫을 때 날아갈 곳)
+    @ObservationIgnored var thumbFrames: [String: CGRect] = [:]
+    /// 상세 화면에서 보고 있는 사진 (그리드가 그 칸으로 스크롤)
+    var focusID: String?
+    /// 날아가는 동안 그리드에서 감출 칸
+    var flying: String?
     @ObservationIgnored let dir: URL
     @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
 
