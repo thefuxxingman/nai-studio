@@ -589,9 +589,10 @@ struct ViewerBackdrop: View {
     let drag: ViewerDrag
 
     var body: some View {
-        let y = drag.y
+        let y = Double(drag.y)
+        let fade: Double = y > 0 ? max(0, 1 - y / 320) : 1
         Color.black
-            .opacity(drag.closing ? 0 : (y > 0 ? max(0, 1 - y / 320) : 1))
+            .opacity(drag.closing ? 0 : fade)
             .ignoresSafeArea()
     }
 }
@@ -603,9 +604,10 @@ struct DragFollow: ViewModifier {
     let lift: CGFloat
 
     func body(content: Content) -> some View {
-        let y = active ? drag.y : 0
+        let y: CGFloat = active ? drag.y : 0
+        let shrink: CGFloat = y > 0 ? max(0.6, 1 - y / 900) : 1
         content
-            .scaleEffect(y > 0 ? max(0.6, 1 - y / 900) : 1)
+            .scaleEffect(shrink)
             .offset(y: active ? (lift != 0 ? lift : y) : 0)
             .opacity(active && drag.closing ? 0 : 1)
     }
