@@ -234,12 +234,14 @@ enum PromptHighlight {
 
 /// 프롬프트 입력 칸: 여러 줄, 고정폭 글꼴, 자동 수정 끔, 강도 하이라이트, 키보드 위 '완료'
 struct PromptField: View {
+    @Environment(TagDB.self) private var db
+    @Environment(Store.self) private var store
     let placeholder: String
     @Binding var text: String
     var lines: ClosedRange<Int> = 3...16
 
     var body: some View {
-        HighlightTextView(text: $text, placeholder: placeholder, lines: lines)
+        HighlightTextView(text: $text, placeholder: placeholder, lines: lines, db: db, wild: store.lib.wild.map(\.name))
     }
 }
 
@@ -269,6 +271,10 @@ struct HighlightTextView: UIViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let lines: ClosedRange<Int>
+    /// 자동 완성에 쓸 태그 사전 (없으면 끔)
+    var db: TagDB? = nil
+    /// __이름__ 자동 완성용 와일드카드 이름
+    var wild: [String] = []
 
     /// 읽기 쉬운 본문 글꼴 (글자 크기 설정을 따름)
     static let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.systemFont(ofSize: 16))
@@ -331,10 +337,84 @@ struct HighlightTextView: UIViewRepresentable {
     }
 
     @MainActor
+    @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: HighlightTextView
+        private let bar = SuggestBar()
+        private var job: Task<Void, Never>?
+        private var token: TagSuggest.Token?
+        private weak var view: UITextView?
+        /// 후보를 막 넣은 직후엔 같은 태그 후보를 다시 띄우지 않는다
+        private var holdUntil = Date.distantPast
 
-        init(_ p: HighlightTextView) { parent = p }
+        init(_ p: HighlightTextView) {
+            parent = p
+            super.init()
+            bar.onPick = { [weak self] s in self?.pick(s) }
+        }
+
+        // MARK: 태그 자동 완성
+
+        func textViewDidChangeSelection(_ tv: UITextView) { suggest(tv) }
+
+        func textViewDidEndEditing(_ tv: UITextView) {
+            job?.cancel()
+            show(tv, [])
+        }
+
+        private func suggest(_ tv: UITextView) {
+            job?.cancel()
+            view = tv
+            guard Date() >= holdUntil, tv.isFirstResponder, let db = parent.db, tv.selectedRange.length == 0,
+                  let tok = TagSuggest.token(in: tv.text ?? "", cursor: tv.selectedRange.location) else {
+                show(tv, [])
+                return
+            }
+            if !db.ready { Task { await db.load() } }
+            let text = tv.text ?? ""
+            let wild = parent.wild
+            job = Task { [weak self, weak tv] in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, let ix = await db.suggestIndex() else { return }
+                let items = await Task.detached(priority: .userInitiated) {
+                    TagSuggest.suggestions(tok, text: text, ix: ix, wild: wild)
+                }.value
+                guard !Task.isCancelled, let self, let tv, tv.isFirstResponder else { return }
+                self.token = tok
+                self.show(tv, items)
+            }
+        }
+
+        private func show(_ tv: UITextView, _ items: [TagSuggestion]) {
+            if items.isEmpty {
+                if tv.inputAccessoryView != nil {
+                    tv.inputAccessoryView = nil
+                    tv.reloadInputViews()
+                }
+                return
+            }
+            bar.set(items)
+            if tv.inputAccessoryView !== bar {
+                tv.inputAccessoryView = bar
+                tv.reloadInputViews()
+            }
+        }
+
+        /// 고른 태그로 입력 중인 자리를 바꾸고, 뒤에 쉼표가 없으면 ", "를 붙인다
+        private func pick(_ s: TagSuggestion) {
+            guard let tv = view, let tok = token else { return }
+            holdUntil = Date().addingTimeInterval(0.35)
+            let ns = (tv.text ?? "") as NSString
+            guard NSMaxRange(tok.range) <= ns.length else { return }
+            let rest = ns.substring(from: NSMaxRange(tok.range)).drop { $0 == " " }
+            var insert = s.text
+            if !(rest.hasPrefix(",") || rest.hasPrefix("::") || rest.hasPrefix("|") || rest.hasPrefix("\n")) { insert += ", " }
+            tv.text = ns.replacingCharacters(in: tok.range, with: insert)
+            tv.selectedRange = NSRange(location: tok.range.location + (insert as NSString).length, length: 0)
+            textViewDidChange(tv)
+            token = nil
+            show(tv, [])
+        }
 
         func highlight(_ tv: UITextView) {
             // 한글 조합 중에는 건드리지 않는다

@@ -36,6 +36,8 @@ final class TagDB {
     @ObservationIgnored private(set) var tags: [DictTag] = []
     @ObservationIgnored private var byName: [String: Int] = [:]
     @ObservationIgnored private var keys: [String] = []
+    @ObservationIgnored private var suggestIx: SuggestIndex?
+    @ObservationIgnored private var suggestBuild: Task<SuggestIndex, Never>?
 
     var ready: Bool { status == .ready }
     var count: Int { tags.count }
@@ -65,6 +67,8 @@ final class TagDB {
 
     private func apply(_ p: Parsed) {
         tags = p.tags
+        suggestIx = nil
+        suggestBuild = nil
         paths = p.paths
         version = p.version
         var m: [String: Int] = [:]
@@ -136,6 +140,23 @@ final class TagDB {
         }
         let sort: ([DictTag]) -> [DictTag] = { $0.sorted { $0.count > $1.count } }
         return Array((exact + sort(prefix) + sort(other)).prefix(limit))
+    }
+
+    /// 자동 완성 색인 (처음 한 번 백그라운드에서 만든다)
+    func suggestIndex() async -> SuggestIndex? {
+        guard ready else { return nil }
+        if let suggestIx { return suggestIx }
+        let build: Task<SuggestIndex, Never>
+        if let b = suggestBuild {
+            build = b
+        } else {
+            let t = tags
+            build = Task.detached(priority: .userInitiated) { SuggestIndex(t) }
+            suggestBuild = build
+        }
+        let ix = await build.value
+        suggestIx = ix
+        return ix
     }
 
     /// 분류 경로 하나의 태그 (게시물 수 순)
