@@ -125,6 +125,11 @@ struct TagChip: View {
 }
 
 /// 키보드 내리기
+enum SuggestPanelID {
+    /// 빈 곳 탭으로 키보드를 내릴 때 후보 패널은 빼려고 붙이는 표식
+    static let id = "tagSuggestPanel"
+}
+
 enum Keyboard {
     @MainActor
     static func hide() {
@@ -158,6 +163,7 @@ final class KeyboardTapper: NSObject, UIGestureRecognizerDelegate {
         var v = touch.view
         while let x = v {
             if x is UITextField || x is UITextView { return false }
+            if x.accessibilityIdentifier == SuggestPanelID.id { return false }
             v = x.superview
         }
         return true
@@ -312,6 +318,10 @@ struct HighlightTextView: UIViewRepresentable {
         return tv
     }
 
+    static func dismantleUIView(_ tv: PromptTextView, coordinator: Coordinator) {
+        coordinator.hidePanel()
+    }
+
     func updateUIView(_ tv: PromptTextView, context: Context) {
         context.coordinator.parent = self
         tv.placeholderLabel.text = placeholder
@@ -339,17 +349,34 @@ struct HighlightTextView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: HighlightTextView
-        private let bar = SuggestBar()
+        private let model = SuggestModel()
+        private var host: UIHostingController<SuggestPanelView>?
         private var job: Task<Void, Never>?
         private var token: TagSuggest.Token?
         private weak var view: UITextView?
         /// 후보를 막 넣은 직후엔 같은 태그 후보를 다시 띄우지 않는다
         private var holdUntil = Date.distantPast
+        /// ✕로 닫은 자리 (그 태그를 다 칠 때까지 다시 안 띄움)
+        private var closedAt: Int?
+        private var keyboardTop: CGFloat = .greatestFiniteMagnitude
+        private var scrollWatch: NSKeyValueObservation?
+        private weak var watched: UIScrollView?
 
         init(_ p: HighlightTextView) {
             parent = p
             super.init()
-            bar.onPick = { [weak self] s in self?.pick(s) }
+            model.onPick = { [weak self] s in self?.pick(s) }
+            model.onClose = { [weak self] in
+                guard let self else { return }
+                self.closedAt = self.token?.range.location
+                self.hidePanel()
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrame(_:)),
+                                                   name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        }
+
+        @objc private func keyboardFrame(_ n: Notification) {
+            if let f = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect { keyboardTop = f.minY }
         }
 
         // MARK: 태그 자동 완성
@@ -358,7 +385,8 @@ struct HighlightTextView: UIViewRepresentable {
 
         func textViewDidEndEditing(_ tv: UITextView) {
             job?.cancel()
-            show(tv, [])
+            closedAt = nil
+            hidePanel()
         }
 
         private func suggest(_ tv: UITextView) {
@@ -366,8 +394,12 @@ struct HighlightTextView: UIViewRepresentable {
             view = tv
             guard Date() >= holdUntil, tv.isFirstResponder, let db = parent.db, tv.selectedRange.length == 0,
                   let tok = TagSuggest.token(in: tv.text ?? "", cursor: tv.selectedRange.location) else {
-                show(tv, [])
+                hidePanel()
                 return
+            }
+            if let c = closedAt {
+                if c == tok.range.location { hidePanel(); return }
+                closedAt = nil
             }
             if !db.ready { Task { await db.load() } }
             let text = tv.text ?? ""
@@ -385,18 +417,58 @@ struct HighlightTextView: UIViewRepresentable {
         }
 
         private func show(_ tv: UITextView, _ items: [TagSuggestion]) {
-            if items.isEmpty {
-                if tv.inputAccessoryView != nil {
-                    tv.inputAccessoryView = nil
-                    tv.reloadInputViews()
-                }
+            guard !items.isEmpty, let win = tv.window else {
+                hidePanel()
                 return
             }
-            bar.set(items)
-            if tv.inputAccessoryView !== bar {
-                tv.inputAccessoryView = bar
-                tv.reloadInputViews()
+            model.items = items
+            model.version += 1
+            let h: UIHostingController<SuggestPanelView>
+            if let host {
+                h = host
+            } else {
+                h = UIHostingController(rootView: SuggestPanelView(model: model))
+                h.view.backgroundColor = .clear
+                h.view.accessibilityIdentifier = SuggestPanelID.id
+                host = h
             }
+            if h.view.superview !== win { win.addSubview(h.view) }
+            place(tv)
+            watchScroll(tv)
+        }
+
+        /// 입력 중인 줄 바로 아래 (키보드에 가리면 위)
+        private func place(_ tv: UITextView) {
+            guard let host, let win = tv.window, let pos = tv.selectedTextRange?.end else { return }
+            let caret = tv.convert(tv.caretRect(for: pos), to: win)
+            let box = tv.convert(tv.bounds, to: win)
+            let height: CGFloat = 42
+            let x = max(8, box.minX - 6)
+            let width = min(win.bounds.width - x - 8, box.width + 12)
+            var y = caret.maxY + 6
+            if y + height > min(keyboardTop, win.bounds.height) - 6 { y = caret.minY - height - 6 }
+            host.view.frame = CGRect(x: x, y: y, width: width, height: height)
+        }
+
+        /// 목록이 스크롤되면 패널도 따라간다
+        private func watchScroll(_ tv: UITextView) {
+            var v = tv.superview
+            while let x = v, !(x is UIScrollView) { v = x.superview }
+            guard let sv = v as? UIScrollView, sv !== watched else { return }
+            watched = sv
+            scrollWatch = sv.observe(\.contentOffset, options: [.new]) { [weak self, weak tv] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let tv, self.host?.view.superview != nil else { return }
+                    self.place(tv)
+                }
+            }
+        }
+
+        func hidePanel() {
+            host?.view.removeFromSuperview()
+            scrollWatch?.invalidate()
+            scrollWatch = nil
+            watched = nil
         }
 
         /// 고른 태그로 입력 중인 자리를 바꾸고, 뒤에 쉼표가 없으면 ", "를 붙인다
@@ -412,7 +484,7 @@ struct HighlightTextView: UIViewRepresentable {
             tv.selectedRange = NSRange(location: tok.range.location + (insert as NSString).length, length: 0)
             textViewDidChange(tv)
             token = nil
-            show(tv, [])
+            hidePanel()
         }
 
         func highlight(_ tv: UITextView) {

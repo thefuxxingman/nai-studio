@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import SwiftUI
 import NaturalLanguage
 
 /// 입력 중인 태그 대신 넣을 후보 하나
@@ -212,60 +213,61 @@ enum TagSuggest {
     }
 }
 
-/// 키보드 위 한 줄 후보 막대 (좌우로 밀어서 더 보기)
-final class SuggestBar: UIInputView {
-    private let scroll = UIScrollView()
-    private let stack = UIStackView()
-    var onPick: ((TagSuggestion) -> Void)?
+/// 입력 중인 자리 바로 아래 뜨는 후보 패널의 내용
+@Observable
+final class SuggestModel {
+    var items: [TagSuggestion] = []
+    /// 후보가 바뀔 때마다 올려서 맨 앞부터 보이게
+    var version = 0
+    @ObservationIgnored var onPick: (TagSuggestion) -> Void = { _ in }
+    @ObservationIgnored var onClose: () -> Void = {}
+}
 
-    init() {
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 46), inputViewStyle: .keyboard)
-        allowsSelfSizing = false
-        scroll.showsHorizontalScrollIndicator = false
-        scroll.alwaysBounceHorizontal = true
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.spacing = 6
-        stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(scroll)
-        scroll.addSubview(stack)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -8),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-        ])
-    }
+/// 후보 패널: 불투명한 한 줄, 좌우로 밀어서 더 보기, 오른쪽 ✕
+struct SuggestPanelView: View {
+    let model: SuggestModel
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 46) }
-
-    func set(_ items: [TagSuggestion]) {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for s in items {
-            var c = UIButton.Configuration.gray()
-            c.cornerStyle = .capsule
-            c.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
-            var t = AttributedString(s.text)
-            t.uiKit.font = UIFont.systemFont(ofSize: 15)
-            t.uiKit.foregroundColor = UIColor.label
-            if !s.ko.isEmpty {
-                var k = AttributedString("  " + s.ko)
-                k.uiKit.font = UIFont.systemFont(ofSize: 11)
-                k.uiKit.foregroundColor = UIColor.secondaryLabel
-                t += k
+    var body: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(model.items, id: \.self) { s in
+                        Button { model.onPick(s) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(verbatim: s.text)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Color.primary)
+                                if !s.ko.isEmpty {
+                                    Text(verbatim: s.ko)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .lineLimit(1)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                    }
+                }
+                .padding(.horizontal, 6)
             }
-            c.attributedTitle = t
-            let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.onPick?(s) })
-            stack.addArrangedSubview(b)
+            .id(model.version)
+            Button { model.onClose() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, height: 42)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
-        scroll.setContentOffset(.zero, animated: false)
+        .frame(height: 42)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
     }
 }
