@@ -359,6 +359,8 @@ struct HighlightTextView: UIViewRepresentable {
         /// ✕로 닫은 자리 (그 태그를 다 칠 때까지 다시 안 띄움)
         private var closedAt: Int?
         private var keyboardTop: CGFloat = .greatestFiniteMagnitude
+        /// 지금 입력 중이라 후보를 찾고 있는 태그 자리
+        private var activeAt: Int?
         private var scrollWatch: NSKeyValueObservation?
         private weak var watched: UIScrollView?
 
@@ -381,7 +383,15 @@ struct HighlightTextView: UIViewRepresentable {
 
         // MARK: 태그 자동 완성
 
-        func textViewDidChangeSelection(_ tv: UITextView) { suggest(tv) }
+        /// 탭으로 커서만 옮기면 닫는다 (글자를 입력할 때만 띄운다)
+        func textViewDidChangeSelection(_ tv: UITextView) {
+            let loc = TagSuggest.token(in: tv.text ?? "", cursor: tv.selectedRange.location)?.range.location
+            if loc == nil || loc != activeAt {
+                job?.cancel()
+                activeAt = nil
+                hidePanel()
+            }
+        }
 
         func textViewDidEndEditing(_ tv: UITextView) {
             job?.cancel()
@@ -401,6 +411,7 @@ struct HighlightTextView: UIViewRepresentable {
                 if c == tok.range.location { hidePanel(); return }
                 closedAt = nil
             }
+            activeAt = tok.range.location
             if !db.ready { Task { await db.load() } }
             let text = tv.text ?? ""
             let wild = parent.wild
@@ -499,6 +510,7 @@ struct HighlightTextView: UIViewRepresentable {
             highlight(tv)
             if parent.text != tv.text { parent.text = tv.text }
             tv.invalidateIntrinsicContentSize()
+            suggest(tv)
         }
     }
 }

@@ -20,10 +20,13 @@ struct SuggestIndex: Sendable {
     /// 이름 순으로 정렬한 번호 (앞글자 찾기용)
     let sorted: [Int32]
     let byName: [String: Int32]
+    /// 오타 보정용 글자 배열
+    let bytes: [[UInt8]]
 
     init(_ tags: [DictTag]) {
         let n = tags.map { $0.name.lowercased() }
         names = n
+        bytes = n.map { Array($0.utf8) }
         alias = tags.map { $0.alias.lowercased() }
         ko = tags.map { $0.firstAlias }
         cat = tags.map { Int8(clamping: $0.category) }
@@ -149,7 +152,54 @@ enum TagSuggest {
         return out
     }
 
-    /// 후보 최대 limit개: 같은 태그 → 그 글자로 시작 → 뜻이 가까운 것 → 중간 낱말이 그 글자로 시작 → 그 밖
+    /// 두 글자열이 몇 글자 다른지 (바꿈·빠짐·더함·앞뒤 바뀜 하나가 1). max를 넘으면 max+1
+    static func distance(_ a: ArraySlice<UInt8>, _ b: ArraySlice<UInt8>, max: Int) -> Int {
+        let a = Array(a), b = Array(b)
+        let n = a.count, m = b.count
+        if n == 0 || m == 0 { return Swift.max(n, m) }
+        if abs(n - m) > max { return max + 1 }
+        var prev2 = [Int](repeating: 0, count: m + 1)
+        var prev = Array(0...m)
+        var cur = [Int](repeating: 0, count: m + 1)
+        for i in 1...n {
+            cur[0] = i
+            var rowMin = i
+            for j in 1...m {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                var v = Swift.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] { v = Swift.min(v, prev2[j - 2] + 1) }
+                cur[j] = v
+                rowMin = Swift.min(rowMin, v)
+            }
+            if rowMin > max { return max + 1 }
+            (prev2, prev, cur) = (prev, cur, prev2)
+        }
+        return prev[m]
+    }
+
+    /// 오타 보정: 앞부분이 한두 글자만 다른 태그 (bodystokcing → bodystocking, lyign → lying)
+    private static func corrected(_ q: String, _ ix: SuggestIndex) -> [Int] {
+        let qb = Array(q.utf8)
+        guard qb.count >= 4, qb.allSatisfy({ $0 < 128 }) else { return [] }
+        let maxD = qb.count >= 8 ? 2 : 1
+        var hits: [(Int, Int)] = []
+        for i in ix.bytes.indices {
+            let nb = ix.bytes[i]
+            guard nb.count >= qb.count - 1 else { continue }
+            // 첫 글자가 같거나, 앞 두 글자가 바뀐 것만 본다
+            guard nb[0] == qb[0] || (nb.count > 1 && nb[0] == qb[1] && nb[1] == qb[0]) else { continue }
+            var best = maxD + 1
+            for len in Swift.max(1, qb.count - 1)...Swift.min(nb.count, qb.count + 1) {
+                best = Swift.min(best, distance(qb[...], nb[..<len], max: maxD))
+                if best == 0 { break }
+            }
+            if best >= 1 && best <= maxD { hits.append((i, best)) }
+        }
+        hits.sort { $0.1 != $1.1 ? $0.1 < $1.1 : weight($0.0, ix) > weight($1.0, ix) }
+        return hits.prefix(20).map { $0.0 }
+    }
+
+    /// 후보 최대 limit개: 같은 태그 → 그 글자로 시작 → (적으면 오타 보정) → 뜻이 가까운 것 → 중간 낱말이 그 글자로 시작 → 그 밖
     static func suggestions(_ tok: Token, text: String, ix: SuggestIndex, wild: [String], limit: Int = 12) -> [TagSuggestion] {
         let raw = tok.query
         // __와일드카드__
@@ -161,7 +211,7 @@ enum TagSuggest {
         let q = normTag(raw)
         if q.hasPrefix("artist:") { return [] }
         let korean = hasHangul(q)
-        guard korean || q.count >= 2 else { return [] }
+        guard !q.isEmpty else { return [] }
 
         // 이미 프롬프트에 든 태그는 빼기 (지금 고치는 자리는 빼고)
         let ns = text as NSString
@@ -191,8 +241,11 @@ enum TagSuggest {
             add(mid.sorted { weight($0, ix) > weight($1, ix) })
         } else {
             let pre = prefixed(q, ix)
+            let fix = corrected(q, ix)
             if let e = ix.byName[q] { add([Int(e)]) }
             add(pre, upTo: 6)
+            // 그 글자로 시작하는 태그가 거의 없으면 오타일 수 있으니 보정 후보를 앞으로
+            if pre.count < 3 { add(fix, upTo: 5) }
             add(related(q, ix, max: 6), upTo: 4)
             var word: [Int] = [], inner: [Int] = []
             if q.count >= 3 {
@@ -206,6 +259,7 @@ enum TagSuggest {
             }
             add(word, upTo: 3)
             add(pre)
+            add(fix, upTo: 3)
             add(word)
             add(inner)
         }
