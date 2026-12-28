@@ -337,7 +337,6 @@ struct HighlightTextView: UIViewRepresentable {
     }
 
     @MainActor
-    @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: HighlightTextView
         private let bar = SuggestBar()
