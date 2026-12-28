@@ -171,12 +171,6 @@ extension View {
     func keyboardDone() -> some View {
         self
             .scrollDismissesKeyboard(.interactively)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("완료") { Keyboard.hide() }.bold()
-                }
-            }
     }
 }
 
@@ -305,12 +299,6 @@ struct HighlightTextView: UIViewRepresentable {
         tv.isScrollEnabled = false
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        let done = UIBarButtonItem(primaryAction: UIAction(title: "완료") { [weak tv] _ in _ = tv?.resignFirstResponder() })
-        done.style = .done
-        bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
-        bar.sizeToFit()
-        tv.inputAccessoryView = bar
         tv.placeholderLabel.text = placeholder
         tv.text = text
         tv.placeholderLabel.isHidden = !text.isEmpty

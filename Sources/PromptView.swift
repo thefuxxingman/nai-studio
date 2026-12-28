@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import PhotosUI
 import UniformTypeIdentifiers
 
@@ -21,6 +22,10 @@ struct PromptView: View {
     @Environment(Gallery.self) private var gallery
     @Environment(TagDB.self) private var db
     @State private var open: Set<String> = ["live", "main"]
+    /// 메인 칸에서 네거티브 탭을 보고 있는지
+    @State private var negTab = false
+    /// 키보드가 떠 있으면 아래 생성 독을 숨긴다
+    @State private var keyboardUp = false
     @State private var rowSheet: RowRef?
     @State private var slotSheet: IDBox?
     @State private var showPreview = false
@@ -92,21 +97,6 @@ struct PromptView: View {
 
                     Section { mainSection() }
 
-                    Section {
-                        header("neg") {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("네거티브 프롬프트").font(.headline)
-                                if !open.contains("neg") {
-                                    Text(negSummary).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        if open.contains("neg") {
-                            PromptField(placeholder: "lowres, …", text: $store.lib.recipe.neg)
-                            groupRows(.main, [.neg])
-                        }
-                    }
-
                     ForEach(Array(store.lib.recipe.slots.enumerated()), id: \.element.id) { i, s in
                         Section { charSection(i, s) }
                     }
@@ -160,8 +150,14 @@ struct PromptView: View {
                 .listSectionSpacing(.compact)
                 .keyboardDone()
                 .safeAreaInset(edge: .bottom) {
-                    GenBar(showPreview: $showPreview, onLatest: { latest(proxy) }, onSettings: { psheet = .settings })
+                    if !keyboardUp {
+                        GenBar(showPreview: $showPreview, onLatest: { latest(proxy) }, onSettings: { psheet = .settings })
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .animation(.easeOut(duration: 0.2), value: keyboardUp)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
             }
             .navigationTitle("프롬프트")
             .navigationBarTitleDisplayMode(.inline)
@@ -493,13 +489,46 @@ struct PromptView: View {
             Text("🎲 랜덤 프리셋으로 생성 중이라 지금은 이 편집 내용이 쓰이지 않아요").font(.caption).foregroundStyle(.orange)
         }
         if open.contains("main") {
-            modePicker(raw) { setMainRaw($0) }
-            PromptField(placeholder: raw ? "메인 프롬프트 전체" : "1girl, 1boy, 퀄리티·화풍 태그 …", text: $store.lib.recipe.main)
-            if !raw {
-                groupRows(.main, [.main, .mainEnd])
-                addRow(.main, [.main, .mainEnd])
+            promptTabs()
+            if negTab {
+                PromptField(placeholder: "lowres, …", text: $store.lib.recipe.neg)
+                groupRows(.main, [.neg])
+            } else {
+                modePicker(raw) { setMainRaw($0) }
+                PromptField(placeholder: raw ? "메인 프롬프트 전체" : "1girl, 1boy, 퀄리티·화풍 태그 …", text: $store.lib.recipe.main)
+                if !raw {
+                    groupRows(.main, [.main, .mainEnd])
+                    addRow(.main, [.main, .mainEnd])
+                }
             }
         }
+    }
+
+    /// 메인 | 네거티브 탭 (네거티브는 잘 안 쓰니 좁게, 3:1)
+    private func promptTabs() -> some View {
+        GeometryReader { g in
+            HStack(spacing: 4) {
+                promptTab("메인", on: !negTab) { negTab = false }
+                    .frame(width: (g.size.width - 4) * 0.75)
+                promptTab("네거티브", on: negTab) { negTab = true }
+                    .frame(width: (g.size.width - 4) * 0.25)
+            }
+        }
+        .frame(height: 32)
+    }
+
+    private func promptTab(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(on ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(on ? Theme.accent : Color.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(on ? Theme.accent.opacity(0.18) : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
     }
 
     // MARK: 태그 그룹 (고른 게 있는 그룹만)
