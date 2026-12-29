@@ -10,9 +10,27 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var store = store
         let s = store.lib.settings
-        let dims = s.dimensions
         NavigationStack {
             Form {
+                Section {
+                    OpusView()
+                    if let a = gen.anlas { LabeledContent("Anlas", value: a.formatted()) }
+                } header: {
+                    Text("V5 할당량")
+                }
+
+                GenerationSections()
+
+                Section {
+                    NavigationLink {
+                        Form { ContinuousSections() }
+                            .navigationTitle("연속 생성")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        LabeledContent("연속 생성 · 쉬는 간격", value: s.mode == "repeat" ? "\(s.batch)장마다 · 총 \(s.total)장" : "매 장 새로 · 총 \(s.total)장")
+                    }
+                }
+
                 Section {
                     SecureField("pst-… 영구 API 토큰", text: $store.token)
                         .autocorrectionDisabled()
@@ -26,22 +44,6 @@ struct SettingsView: View {
                     Text("계정")
                 } footer: {
                     Text("NovelAI 웹 → 설정(톱니) → 계정 → 'Get Persistent API Token'에서 받아요. 이 기기 키체인에만 저장돼요")
-                }
-
-                Section {
-                    OpusView()
-                } header: {
-                    Text("Opus V5 할당량")
-                }
-
-                Section {
-                    NavigationLink {
-                        GenSettingsForm()
-                    } label: {
-                        LabeledContent("생성 설정", value: "\(dims.0)×\(dims.1) · \(s.steps)스텝")
-                    }
-                } footer: {
-                    Text("모델·크기·스텝·시드·연속 생성 간격. 프롬프트 탭 아래 막대의 상태 글자를 눌러도 열려요")
                 }
 
                 Section {

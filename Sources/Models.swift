@@ -399,7 +399,10 @@ extension KeyedDecodingContainer {
 
 struct GenSettings: Codable, Hashable {
     var model = "nai-diffusion-5-full"
+    /// 방향 portrait / landscape / square, 또는 custom(직접 입력)
     var size = "portrait"
+    /// NAI 해상도 단계: normal / large / wallpaper
+    var tier = "normal"
     var width = 832
     var height = 1216
     var steps = 28
@@ -436,6 +439,7 @@ struct GenSettings: Codable, Hashable {
         let d = GenSettings()
         model = c.v(.model, d.model)
         size = c.v(.size, d.size)
+        tier = c.v(.tier, d.tier)
         width = c.v(.width, d.width)
         height = c.v(.height, d.height)
         steps = c.v(.steps, d.steps)
@@ -493,12 +497,40 @@ struct GenSettings: Codable, Hashable {
     }
 
     var dimensions: (Int, Int) {
-        switch size {
-        case "portrait": return (832, 1216)
-        case "landscape": return (1216, 832)
-        case "square": return (1024, 1024)
-        default: return (width, height)
+        if size == "custom" { return (width, height) }
+        return Self.preset(tier, size) ?? Self.preset(tier, "portrait") ?? (width, height)
+    }
+
+    /// NAI 해상도 표 (Wallpaper에는 정사각이 없다)
+    static func preset(_ tier: String, _ orientation: String) -> (Int, Int)? {
+        switch (tier, orientation) {
+        case ("large", "portrait"): return (1024, 1536)
+        case ("large", "landscape"): return (1536, 1024)
+        case ("large", "square"): return (1472, 1472)
+        case ("wallpaper", "portrait"): return (1088, 1920)
+        case ("wallpaper", "landscape"): return (1920, 1088)
+        case ("wallpaper", _): return nil
+        case (_, "portrait"): return (832, 1216)
+        case (_, "landscape"): return (1216, 832)
+        case (_, "square"): return (1024, 1024)
+        default: return nil
         }
+    }
+
+    /// 가로·세로 크기를 표에서 찾아 단계·방향으로 (없으면 직접 입력)
+    mutating func setDimensions(_ w: Int, _ h: Int) {
+        for t in ["normal", "large", "wallpaper"] {
+            for o in ["portrait", "landscape", "square"] {
+                if let d = Self.preset(t, o), d.0 == w, d.1 == h {
+                    tier = t
+                    size = o
+                    return
+                }
+            }
+        }
+        size = "custom"
+        width = w
+        height = h
     }
 }
 

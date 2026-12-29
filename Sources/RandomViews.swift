@@ -62,7 +62,6 @@ struct RandomSectionBody: View {
     var openRow: (RowRef) -> Void
     var openSlot: (String) -> Void
     var openSet: (String) -> Void
-    var openPresets: () -> Void
 
     private var groupRandoms: [RandomSummary] {
         var out: [RandomSummary] = []
@@ -89,30 +88,17 @@ struct RandomSectionBody: View {
     }
 
     var body: some View {
-        @Bindable var store = store
         let lib = store.lib
-        let nPreset = lib.presets.filter(\.inRandom).count
-        Text("랜덤 프리셋").font(.caption.bold()).foregroundStyle(.secondary)
-        Toggle(isOn: $store.lib.rp.on) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("랜덤 프리셋으로 생성")
-                Text(lib.rp.on ? "켜짐 · 프리셋 \(nPreset)개 · 위 편집 칸은 쓰지 않아요" : "켜면 프리셋 중 하나로 생성해요 (캐릭터는 풀에서)")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        Button(action: openPresets) {
-            HStack {
-                Label("랜덤 프리셋 · 캐릭터 풀", systemImage: "rectangle.stack")
-                Spacer()
-                Text("프리셋 \(nPreset) · 캐릭터 \(lib.rp.pool.filter(\.on).count)").font(.caption).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-            }
-        }
+        let dim = lib.rp.on
+        Text(dim ? "랜덤 프리셋이 켜져 있어서 지금은 쓰이지 않아요. 위 메인·캐릭터 칸으로 생성할 때만 써요"
+                 : "위 메인·캐릭터 칸으로 생성할 때, 장마다 새로 골라 넣는 것들이에요")
+            .font(.caption)
+            .foregroundStyle(dim ? Color.orange : Color.secondary)
 
         VStack(alignment: .leading, spacing: 2) {
-            Text("내 편집의 🎲").font(.caption.bold()).foregroundStyle(.secondary)
-            Text(lib.rp.on ? "랜덤 프리셋이 켜져 있어서 지금은 아래가 쓰이지 않아요" : "위 메인·캐릭터 칸으로 생성할 때 쓰여요 (랜덤 프리셋과는 따로)")
-                .font(.caption2).foregroundStyle(lib.rp.on ? Color.orange : Color.secondary)
+            Text("랜덤 세트").font(.subheadline.bold())
+            Text("메인·캐릭터 1·캐릭터 2처럼 여러 칸에 들어갈 태그를 한 묶음으로 만들고, 묶음 하나를 통째로 골라요. 한 칸에만 넣을 거면 🃏 와일드카드가 더 간단해요")
+                .font(.caption2).foregroundStyle(.secondary)
         }
         ForEach(lib.recipe.sets) { set in
             Button { openSet(set.id) } label: {
@@ -135,10 +121,19 @@ struct RandomSectionBody: View {
             store.lib.recipe.sets.append(s)
             openSet(s.id)
         } label: {
-            Label("랜덤 세트 추가 (여러 태그를 통째로)", systemImage: "plus")
+            Label("랜덤 세트 추가", systemImage: "plus")
         }
 
-        ForEach(groupRandoms) { g in
+        let groups = groupRandoms
+        let names = lib.recipe.slots.enumerated().filter { !$0.element.raw && ($0.element.charMode == .random || $0.element.charMode == .cycle) && $0.element.charPicks.count > 1 }
+        VStack(alignment: .leading, spacing: 2) {
+            Text("태그 칩 🎲 · 캐릭터 이름 🎲").font(.subheadline.bold())
+            Text(groups.isEmpty && names.isEmpty
+                 ? "없어요. 태그 그룹에서 칩을 🎲 랜덤 후보로 고르거나, 캐릭터 칸의 이름을 여러 명 고르면 여기 모여요"
+                 : "태그 그룹에서 🎲로 고른 칩, 캐릭터 칸에서 여러 명 고른 이름이에요. 눌러서 고쳐요")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        ForEach(groups) { g in
             Button { openRow(g.ref) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -150,17 +145,58 @@ struct RandomSectionBody: View {
                 }
             }
         }
-        ForEach(Array(lib.recipe.slots.enumerated()), id: \.element.id) { i, s in
-            if !s.raw && (s.charMode == .random || s.charMode == .cycle) && s.charPicks.count > 1 {
-                Button { openSlot(s.id) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("캐릭터 \(i + 1) · 이름 (내 편집)").foregroundStyle(Color.primary)
-                        Text("🎲 " + s.charPicks.compactMap { id in lib.chars.first { $0.id == id }?.name }.joined(separator: " / "))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
+        ForEach(names, id: \.element.id) { e in
+            let s = e.element
+            Button { openSlot(s.id) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("캐릭터 \(e.offset + 1) · 이름").foregroundStyle(Color.primary)
+                    Text("🎲 " + s.charPicks.compactMap { id in lib.chars.first { $0.id == id }?.name }.joined(separator: " / "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
         }
+    }
+}
+
+/// 🎲 랜덤 프리셋 섹션: 켜기, 돌릴 프리셋, 캐릭터 풀
+struct RandomPresetSectionBody: View {
+    @Environment(Store.self) private var store
+    var openPresets: () -> Void
+
+    var body: some View {
+        @Bindable var store = store
+        let lib = store.lib
+        let inRandom = lib.presets.filter(\.inRandom).count
+        Text("저장해 둔 프리셋(사진에서 가져온 구성 등) 중 하나를 골라 통째로 생성해요. 켜 두면 위 메인·캐릭터 편집과 '내 편집 랜덤'은 쓰지 않아요")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        Toggle("랜덤 프리셋으로 생성", isOn: $store.lib.rp.on)
+        Button(action: openPresets) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("돌릴 프리셋").foregroundStyle(Color.primary)
+                    Text("이 중에서 장마다 하나 (✎로 프롬프트 수정)").font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("\(inRandom) / \(lib.presets.count)개").font(.callout).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        Button(action: openPresets) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("캐릭터 풀").foregroundStyle(Color.primary)
+                    Text(lib.rp.swap ? "프리셋 속 캐릭터를 이 중에서 바꿔 넣어요 (같은 성별 칸만)" : "꺼짐 · 프리셋 속 캐릭터를 그대로 써요")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("\(lib.rp.pool.filter(\.on).count)명").font(.callout).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        Text("🃏 와일드카드는 프리셋 안에서도 쓸 수 있어요")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
     }
 }
 

@@ -93,7 +93,9 @@ struct PromptView: View {
                         }
                     }
 
-                    Section { NextCard() }
+                    if store.lib.rp.on {
+                        Section { NextCard() }
+                    }
 
                     Section { mainSection() }
 
@@ -103,7 +105,8 @@ struct PromptView: View {
 
                     Section {
                         Button {
-                            let s = Slot(gender: store.lib.recipe.slots.isEmpty ? "girl" : "boy", charMode: .off)
+                            let g = store.lib.recipe.slots.isEmpty ? "girl" : "boy"
+                            let s = Slot(gender: g, charMode: .off, extra: g + ", ", raw: true)
                             store.lib.recipe.slots.append(s)
                             open.insert("char-\(s.id)")
                         } label: {
@@ -111,23 +114,15 @@ struct PromptView: View {
                         }
                     }
 
+                    // 여기까지가 자주 만지는 곳. 아래는 와일드카드·랜덤·참조
                     Section {
-                        header("random") {
-                            HStack(spacing: 8) {
-                                Text("🎲 랜덤").font(.headline)
-                                if !open.contains("random") {
-                                    Text(randomSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
+                        HStack(spacing: 10) {
+                            Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1)
+                            Text("와일드카드 · 랜덤 · 참조").font(.caption.bold()).foregroundStyle(.secondary).fixedSize()
+                            Rectangle().fill(Color.secondary.opacity(0.35)).frame(height: 1)
                         }
-                        if open.contains("random") {
-                            RandomSectionBody(
-                                openRow: { rowSheet = $0 },
-                                openSlot: { slotSheet = IDBox(id: $0) },
-                                openSet: { psheet = .set($0) },
-                                openPresets: { psheet = .presets }
-                            )
-                        }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 14, leading: 4, bottom: 2, trailing: 4))
                     }
 
                     Section {
@@ -145,10 +140,43 @@ struct PromptView: View {
                         }
                     }
 
+                    Section {
+                        header("rp") {
+                            HStack(spacing: 8) {
+                                Text("🎲 랜덤 프리셋").font(.headline)
+                                Text(store.lib.rp.on ? "켜짐" : "꺼짐")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(store.lib.rp.on ? Theme.accent : Color.secondary)
+                            }
+                        }
+                        if open.contains("rp") {
+                            RandomPresetSectionBody(openPresets: { psheet = .presets })
+                        }
+                    }
+
+                    Section {
+                        header("random") {
+                            HStack(spacing: 8) {
+                                Text("🎲 내 편집 랜덤").font(.headline)
+                                if !open.contains("random") {
+                                    Text(randomSummary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                        if open.contains("random") {
+                            RandomSectionBody(
+                                openRow: { rowSheet = $0 },
+                                openSlot: { slotSheet = IDBox(id: $0) },
+                                openSet: { psheet = .set($0) }
+                            )
+                        }
+                    }
+
                     Section { refsSection() }
                 }
                 .listSectionSpacing(.compact)
                 .keyboardDone()
+                .safeAreaInset(edge: .top, spacing: 0) { AccountStrip() }
                 .safeAreaInset(edge: .bottom) {
                     if !keyboardUp {
                         GenBar(showPreview: $showPreview, onLatest: { latest(proxy) }, onSettings: { psheet = .settings })
@@ -413,7 +441,7 @@ struct PromptView: View {
     private var randomSummary: String {
         let lib = store.lib
         var parts: [String] = []
-        if lib.rp.on { parts.append("랜덤 프리셋 \(lib.presets.filter(\.inRandom).count)개") }
+        if lib.rp.on { parts.append("랜덤 프리셋 중엔 안 씀") }
         let sets = lib.recipe.sets.filter(\.on).count
         if sets > 0 { parts.append("세트 \(sets)") }
         var groups = lib.recipe.rows.values.filter { $0.on && !$0.rand.isEmpty }.count
@@ -462,10 +490,15 @@ struct PromptView: View {
 
     // MARK: 메인
 
-    private func modePicker(_ raw: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+    private func modePicker(_ raw: Bool, rawFirst: Bool = false, _ set: @escaping (Bool) -> Void) -> some View {
         Picker("보기", selection: Binding(get: { raw }, set: { v in if v != raw { set(v) } })) {
-            Text("태그 그룹").tag(false)
-            Text("Raw").tag(true)
+            if rawFirst {
+                Text("Raw").tag(true)
+                Text("태그 그룹").tag(false)
+            } else {
+                Text("태그 그룹").tag(false)
+                Text("Raw").tag(true)
+            }
         }
         .pickerStyle(.segmented)
     }
@@ -587,7 +620,7 @@ struct PromptView: View {
             Button("삭제", role: .destructive) { store.lib.recipe.slots.removeAll { $0.id == s.id } }
         }
         if open.contains(key) {
-            modePicker(s.raw) { setSlotRaw(s.id, $0) }
+            modePicker(s.raw, rawFirst: true) { setSlotRaw(s.id, $0) }
             if s.raw {
                 PromptField(placeholder: "girl, 캐릭터 이름, 옷차림, 표정, 자세 …", text: slotBinding(s.id, \.extra, ""), lines: 3...20)
                 slotButton(s, title: "위치 · UC")
@@ -732,14 +765,27 @@ struct RowLine: View {
 struct GenBar: View {
     @Environment(Generator.self) private var gen
     @Environment(Gallery.self) private var gallery
+    @Environment(Store.self) private var store
     @Binding var showPreview: Bool
     var onLatest: () -> Void = {}
     var onSettings: () -> Void = {}
-    @State private var showOpus = false
 
     private var latestID: String? {
         if let id = gen.lastID, gallery.record(id) != nil { return id }
         return gallery.items.first?.id
+    }
+
+    private var sizeText: String {
+        let s = store.lib.settings
+        let d = s.dimensions
+        return "\(d.0)×\(d.1) · \(s.steps)스텝"
+    }
+
+    /// 1장 버튼 옆 작은 표시: 참조 비용, 또는 무료 조건을 넘으면 '유료'
+    private var costLabel: String? {
+        if gen.refCount > 0 { return "\(gen.refCost) Anlas" }
+        if NAIClient.guardCheck(store.lib.settings) != nil || gen.opusEmpty { return "유료" }
+        return nil
     }
 
     var body: some View {
@@ -777,42 +823,39 @@ struct GenBar: View {
                 .accessibilityLabel("최근 이미지")
                 Button { gen.reroll() } label: { Image(systemName: "dice") }
                     .buttonStyle(.bordered)
+                // 상태 글자를 누르면 생성 설정 (해상도·스텝·연속 간격)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Button { showOpus = true } label: {
-                            if let u = gen.usage {
-                                Text("Opus \(u.total)%")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(u.negative ? Color.red : u.total < 10 ? Color.orange : Theme.accent)
-                            } else {
-                                Text("Opus —").font(.caption.bold()).foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        // 상태 글자를 누르면 생성 설정 (모델·크기·연속 간격)
-                        Button(action: onSettings) {
+                    Button(action: onSettings) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(gen.statusText)
+                                .font(.caption.bold())
+                                .foregroundStyle(Color.primary)
                             HStack(spacing: 3) {
                                 Image(systemName: "gearshape").font(.system(size: 9))
-                                Text(gen.statusText)
+                                Text(sizeText)
                             }
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
                 Button { Task { await gen.single() } } label: {
-                    if gen.refCount > 0 {
-                        VStack(spacing: 0) {
-                            Text("1장")
-                            Text("\(gen.refCost) Anlas").font(.caption2)
-                        }
-                    } else {
+                    HStack(spacing: 4) {
                         Text("1장")
+                        if let c = costLabel {
+                            Text(c)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.orange.opacity(0.22)))
+                                .foregroundStyle(.orange)
+                        }
                     }
+                    .lineLimit(1)
                 }
                 .buttonStyle(.bordered)
                 .disabled(gen.busy || gen.running)
@@ -832,15 +875,63 @@ struct GenBar: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
-        .sheet(isPresented: $showOpus) {
+    }
+}
+
+/// 프롬프트 탭 맨 위에 고정된 한 줄: V5 할당량 막대 + 남은 Anlas (스크롤해도 보임)
+struct AccountStrip: View {
+    @Environment(Generator.self) private var gen
+    @Environment(Store.self) private var store
+    @Environment(\.scenePhase) private var phase
+    @State private var showDetail = false
+
+    var body: some View {
+        Button { showDetail = true } label: {
+            HStack(spacing: 10) {
+                if let u = gen.usage {
+                    let color: Color = u.negative ? .red : u.total < 10 ? .orange : Theme.accent
+                    Text("V5 \(u.total)%")
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(color)
+                    ProgressView(value: Double(min(max(u.percent, 0), 100)), total: 100)
+                        .tint(color)
+                } else {
+                    Text(store.token.isEmpty ? "설정에서 토큰을 넣어 주세요" : "V5 할당량 받는 중…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                if let a = gen.anlas {
+                    HStack(spacing: 3) {
+                        Text(a.formatted()).font(.caption.bold().monospacedDigit())
+                        Text("Anlas").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 30)
+            .background(.bar)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // 프롬프트 탭이 보이는 동안 1분 반마다 새로 받는다 (생성하면 그때도 받음)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await gen.refreshAccount()
+                try? await Task.sleep(for: .seconds(90))
+            }
+        }
+        .sheet(isPresented: $showDetail) {
             NavigationStack {
                 Form {
                     Section { OpusView() }
-                    if let a = gen.anlas { Section { LabeledContent("Anlas", value: "\(a)") } }
+                    if let a = gen.anlas { Section { LabeledContent("Anlas", value: a.formatted()) } }
                 }
                 .navigationTitle("계정 상태")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { showOpus = false } } }
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { showDetail = false } } }
             }
             .presentationDetents([.medium])
         }

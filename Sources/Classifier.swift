@@ -338,17 +338,7 @@ enum Classifier {
 
         let st = p.settings
         if o.settings {
-            if let w = st.width, let h = st.height {
-                switch (w, h) {
-                case (832, 1216): lib.settings.size = "portrait"
-                case (1216, 832): lib.settings.size = "landscape"
-                case (1024, 1024): lib.settings.size = "square"
-                default:
-                    lib.settings.size = "custom"
-                    lib.settings.width = w
-                    lib.settings.height = h
-                }
-            }
+            if let w = st.width, let h = st.height { lib.settings.setDimensions(w, h) }
             if let v = st.steps { lib.settings.steps = v }
             if let v = st.scale { lib.settings.scale = v }
             if let v = st.rescale { lib.settings.rescale = v }
