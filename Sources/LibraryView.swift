@@ -196,6 +196,8 @@ struct CharactersView: View {
     @Environment(TagDB.self) private var db
     @State private var q = ""
     @State private var workIx: WorkIndex?
+    @State private var renameChar: String?
+    @State private var renameText = ""
 
     var body: some View {
         let low = q.lowercased()
@@ -209,6 +211,19 @@ struct CharactersView: View {
                                 Text(c.name.isEmpty ? c.tag : c.name)
                                 if !c.name.isEmpty { Text(c.tag).font(.caption).foregroundStyle(.secondary) }
                             }
+                        }
+                        .contextMenu {
+                            Button {
+                                renameText = c.name
+                                renameChar = c.id
+                            } label: { Label("한글 이름 바꾸기", systemImage: "pencil") }
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button("이름") {
+                                renameText = c.name
+                                renameChar = c.id
+                            }
+                            .tint(.indigo)
                         }
                     }
                     .onDelete { idx in
@@ -231,6 +246,18 @@ struct CharactersView: View {
             }
         }
         .task { workIx = await db.workIndex() }
+        .alert("캐릭터 이름", isPresented: Binding(get: { renameChar != nil }, set: { if !$0 { renameChar = nil } })) {
+            TextField("한글 이름", text: $renameText)
+            Button("바꾸기") {
+                if let id = renameChar, let i = store.lib.chars.firstIndex(where: { $0.id == id }) {
+                    store.lib.chars[i].name = renameText.trimmingCharacters(in: .whitespaces)
+                }
+                renameChar = nil
+            }
+            Button("취소", role: .cancel) { renameChar = nil }
+        } message: {
+            Text(store.lib.chars.first { $0.id == renameChar }?.tag ?? "")
+        }
     }
 }
 

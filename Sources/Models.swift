@@ -222,6 +222,9 @@ struct RandomPresets: Codable, Hashable {
     var focusOn = false
     /// 집중 캐릭터를 뽑을 비율 (1 = 집중 캐릭터만)
     var focusShare = 1.0
+    /// 🎯 프리셋 집중 모드 (켠 프리셋 선택은 그대로)
+    var presetFocusOn = false
+    var presetFocusShare = 1.0
 
     init() {}
 
@@ -234,6 +237,8 @@ struct RandomPresets: Codable, Hashable {
         poolDraw = c.v(.poolDraw, PickMode.random)
         focusOn = c.v(.focusOn, false)
         focusShare = c.v(.focusShare, 1.0)
+        presetFocusOn = c.v(.presetFocusOn, false)
+        presetFocusShare = c.v(.presetFocusShare, 1.0)
     }
 }
 
@@ -384,6 +389,8 @@ struct Preset: Codable, Identifiable, Hashable {
     /// 칸별 📌 고정 (true면 캐릭터 풀로 바꾸지 않음)
     var keep: [Bool] = []
     var hasThumb: Bool = false
+    /// 🎯 집중 표시 (랜덤 프리셋 집중 모드에서 이 프리셋 위주로)
+    var focus: Bool = false
 }
 
 extension Preset {
@@ -397,6 +404,7 @@ extension Preset {
         swap = c.v(.swap, [])
         keep = c.v(.keep, [])
         hasThumb = c.v(.hasThumb, false)
+        focus = c.v(.focus, false)
     }
 }
 

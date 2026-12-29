@@ -662,11 +662,74 @@ struct RandomPresetsView: View {
     @State private var editing: String?
     /// 작품별로 묶기용 (태그 사전에서 만든 색인)
     @State private var workIx: WorkIndex?
+    /// 캐릭터 한글 이름 바꾸기
+    @State private var renameChar: String?
+    @State private var renameText = ""
 
     /// 풀을 작품별로 (가나다순, 기타는 맨 끝)
     private var poolGroups: [WorkGroup<PoolEntry>] {
         WorkGroups.group(store.lib.rp.pool) { e in
             store.lib.chars.first { $0.id == e.char }.map { WorkGroups.name($0, workIx) } ?? WorkGroups.other
+        }
+    }
+
+    /// 🎯 집중 표시 버튼 (프리셋·캐릭터 줄)
+    private func focusButton(_ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: on ? "scope" : "circle.dashed")
+                .font(.system(size: 17, weight: on ? .bold : .regular))
+                .foregroundStyle(on ? Color.orange : Color.secondary.opacity(0.5))
+                .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(on ? "집중 빼기" : "집중")
+    }
+
+    /// 프리셋 맨 위: 켠 수, 전체 선택·해제, 🎯 집중 모드
+    @ViewBuilder
+    private var presetControls: some View {
+        let ps = store.lib.presets
+        let onN = ps.filter(\.inRandom).count
+        let focus = ps.filter(\.focus)
+        if !ps.isEmpty {
+            Section {
+                HStack {
+                    Text("켠 프리셋 \(onN) / \(ps.count)개")
+                    Spacer()
+                    Button("전체 선택") { for i in store.lib.presets.indices { store.lib.presets[i].inRandom = true } }
+                        .disabled(onN == ps.count)
+                    Button("전체 해제") { for i in store.lib.presets.indices { store.lib.presets[i].inRandom = false } }
+                        .disabled(onN == 0)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Toggle(isOn: Binding(get: { store.lib.rp.presetFocusOn && !focus.isEmpty }, set: { store.lib.rp.presetFocusOn = $0 })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("🎯 프리셋 집중해서 돌리기")
+                        Text(focus.isEmpty ? "아래 프리셋 줄의 🎯를 눌러 고르세요" : "🎯 \(focus.count)개: " + focus.map(\.name).joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .disabled(focus.isEmpty)
+                if store.lib.rp.presetFocusOn && !focus.isEmpty {
+                    Picker("집중 비율", selection: Binding(get: { store.lib.rp.presetFocusShare }, set: { store.lib.rp.presetFocusShare = $0 })) {
+                        Text("🎯만").tag(1.0)
+                        Text("80%").tag(0.8)
+                        Text("60%").tag(0.6)
+                        Text("50%").tag(0.5)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if !focus.isEmpty {
+                    Button("🎯 표시 모두 지우기", role: .destructive) {
+                        for i in store.lib.presets.indices { store.lib.presets[i].focus = false }
+                        store.lib.rp.presetFocusOn = false
+                    }
+                    .font(.callout)
+                }
+            } footer: {
+                Text("캐릭터 풀의 🎯와 같아요. 켜 둔 프리셋은 그대로 두고, 🎯 프리셋 몇 개만 잠깐 집중해서 돌려요")
+            }
         }
     }
 
@@ -740,18 +803,27 @@ struct RandomPresetsView: View {
                     GenderMark(gender: e.gender)
                 }
                 .buttonStyle(.borderless)
-                Text(c.map { $0.name.isEmpty ? $0.tag : $0.name } ?? "(지운 캐릭터)")
-                Spacer()
-                Button {
-                    if let pi = store.lib.rp.pool.firstIndex(where: { $0.id == e.id }) { store.lib.rp.pool[pi].focus.toggle() }
-                } label: {
-                    Image(systemName: e.focus ? "scope" : "circle.dashed")
-                        .font(.system(size: 17, weight: e.focus ? .bold : .regular))
-                        .foregroundStyle(e.focus ? Color.orange : Color.secondary.opacity(0.5))
-                        .frame(width: 30, height: 30)
+                if let c {
+                    // 이름을 탭하면 한글 이름 바꾸기. 옆에 원문 태그 (이격 캐릭터 구분용)
+                    Button {
+                        renameText = c.name
+                        renameChar = c.id
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(c.name.isEmpty ? c.tag : c.name).foregroundStyle(Color.primary)
+                            if !c.name.isEmpty {
+                                Text(c.tag).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Text("(지운 캐릭터)").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(e.focus ? "집중 빼기" : "집중")
+                Spacer(minLength: 4)
+                focusButton(e.focus) {
+                    if let pi = store.lib.rp.pool.firstIndex(where: { $0.id == e.id }) { store.lib.rp.pool[pi].focus.toggle() }
+                }
                 Toggle("", isOn: poolBinding(e.id, \.on, true)).labelsHidden()
             }
             TextField("같이 넣을 태그 (예: cardigan)", text: poolBinding(e.id, \.extra, ""), axis: .vertical)
@@ -822,6 +894,8 @@ struct RandomPresetsView: View {
                     Text("켜면 프롬프트 탭의 편집 내용 대신 아래에서 켠 프리셋 중 하나로 생성해요. 해상도·스텝 등은 각 프리셋의 원본 이미지 설정을 따라요")
                 }
 
+                presetControls
+
                 Section {
                     ForEach(store.lib.presets) { p in
                         HStack(spacing: 10) {
@@ -841,8 +915,12 @@ struct RandomPresetsView: View {
                                 Image(systemName: "square.and.pencil").font(.title3)
                             }
                             .buttonStyle(.borderless)
+                            focusButton(p.focus) {
+                                if let i = store.lib.presets.firstIndex(where: { $0.id == p.id }) { store.lib.presets[i].focus.toggle() }
+                            }
                             Toggle("", isOn: inRandom(p.id)).labelsHidden()
                         }
+                        .opacity(store.lib.rp.presetFocusOn && store.lib.presets.contains(where: \.focus) && !p.focus ? 0.45 : 1)
                         .swipeActions {
                             Button("삭제", role: .destructive) {
                                 PresetMaker.delete(p.id)
@@ -905,11 +983,23 @@ struct RandomPresetsView: View {
                         Label("풀에 캐릭터 추가", systemImage: "person.badge.plus").foregroundStyle(Theme.accent)
                     }
                 } footer: {
-                    Text("♀ 표시를 탭하면 성별이 바뀌어요 (♀ → ♂ → ⚥). 같은 캐릭터를 태그만 다르게 여러 번 넣어도 돼요 (예: 기본 / + cardigan)")
+                    Text("♀ 표시를 탭하면 성별이 바뀌어요 (♀ → ♂ → ⚥). 이름을 탭하면 한글 이름을 바꿀 수 있어요 (목록 › 캐릭터에도 같이 바뀜). 같은 캐릭터를 태그만 다르게 여러 번 넣어도 돼요 (예: 기본 / + cardigan)")
                 }
             }
             .navigationTitle("랜덤 프리셋")
             .task { workIx = await db.workIndex() }
+            .alert("캐릭터 이름", isPresented: Binding(get: { renameChar != nil }, set: { if !$0 { renameChar = nil } })) {
+                TextField("한글 이름", text: $renameText)
+                Button("바꾸기") {
+                    if let id = renameChar, let i = store.lib.chars.firstIndex(where: { $0.id == id }) {
+                        store.lib.chars[i].name = renameText.trimmingCharacters(in: .whitespaces)
+                    }
+                    renameChar = nil
+                }
+                Button("취소", role: .cancel) { renameChar = nil }
+            } message: {
+                Text(store.lib.chars.first { $0.id == renameChar }?.tag ?? "")
+            }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $editing) { id in PresetEditor(presetID: id) }
             .keyboardDone()
