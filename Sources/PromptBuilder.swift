@@ -354,24 +354,24 @@ enum PromptBuilder {
 
     /// 이번에 쓸 프리셋을 고르고, 캐릭터 이름 칸을 풀에서 바꿔 넣은 레시피를 돌려준다
     static func presetRecipe(_ lib: Library, guardFree: Bool, cycle: [String: Int], used: inout [String], labels: inout [String]) -> (Preset, Recipe)? {
-        func free(_ ps: [Preset]) -> [Preset] {
+        func withinFree(_ ps: [Preset]) -> [Preset] {
             guard guardFree else { return ps }
             return ps.filter { p in
                 guard let g = p.gen else { return true }
                 return g.width * g.height <= 1_048_576 && g.steps <= 28
             }
         }
-        var list = free(lib.presets.filter(\.inRandom))
+        var list = withinFree(lib.presets.filter(\.inRandom))
         // 🎯 프리셋 집중 모드: 비율만큼은 🎯 프리셋에서만 (켠 프리셋 선택은 그대로)
-        let focused = free(lib.presets.filter(\.focus))
-        let useFocus = lib.rp.presetFocusOn && !focused.isEmpty && Double.random(in: 0..<1) < lib.rp.presetFocusShare
-        if useFocus { list = focused }
+        let focusedPresets = withinFree(lib.presets.filter(\.focus))
+        let usePresetFocus = lib.rp.presetFocusOn && !focusedPresets.isEmpty && Double.random(in: 0..<1) < lib.rp.presetFocusShare
+        if usePresetFocus { list = focusedPresets }
         guard !list.isEmpty else { return nil }
-        let key = useFocus ? "presetFocus" : "preset"
+        let presetKey = usePresetFocus ? "presetFocus" : "preset"
         let p: Preset
         if lib.rp.draw == .cycle {
-            p = list[(cycle[key] ?? 0) % list.count]
-            if list.count > 1 { used.append(key) }
+            p = list[(cycle[presetKey] ?? 0) % list.count]
+            if list.count > 1 { used.append(presetKey) }
         } else {
             p = list.randomElement() ?? list[0]
         }
