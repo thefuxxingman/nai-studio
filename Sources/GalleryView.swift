@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import Photos
 
 struct GalleryView: View {
     @Environment(Gallery.self) private var gallery
@@ -6,6 +8,8 @@ struct GalleryView: View {
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
     @State private var organizing: String?
+    @State private var importing: String?
+    @State private var importItems: [PhotosPickerItem] = []
     @State private var selecting = false
     @State private var sel = Set<String>()
     @State private var saving = false
@@ -29,6 +33,48 @@ struct GalleryView: View {
             case .oldest: return "오래된순"
             case .byChar: return "캐릭터별"
             }
+        }
+    }
+
+    /// 사진 앱 'NAI Studio' 앨범을 전부 갤러리로
+    private func importAll() {
+        importing = "준비 중…"
+        Task {
+            do {
+                let (a, b) = try await gallery.importFromPhotos(lib: store.lib, db: tagDB.ready ? tagDB : nil) { importing = $0 }
+                gen.message = "\(a)장 가져왔어요" + (b > 0 ? " · \(b)장은 이미 있거나 읽지 못해서 건너뜀" : "")
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            importing = nil
+        }
+    }
+
+    /// 고른 사진을 갤러리로
+    private func importPicked(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        importing = "읽는 중…"
+        Task {
+            var list: [(Data, Date?, Bool)] = []
+            for (k, it) in items.enumerated() {
+                importing = "읽는 중 \(k + 1)/\(items.count)"
+                guard let d = try? await it.loadTransferable(type: Data.self) else { continue }
+                var date: Date?
+                var fav = false
+                if let id = it.itemIdentifier, let a = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
+                    date = a.creationDate
+                    fav = a.isFavorite
+                }
+                list.append((d, date, fav))
+            }
+            do {
+                let (a, b) = try gallery.importPNGs(list, lib: store.lib, db: tagDB.ready ? tagDB : nil)
+                gen.message = "\(a)장 가져왔어요" + (b > 0 ? " · \(b)장은 이미 있거나 읽지 못해서 건너뜀" : "")
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            importing = nil
+            importItems = []
         }
     }
 
@@ -167,6 +213,22 @@ struct GalleryView: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .disabled(organizing != nil)
+                            Text("예전 앱에서 옮길 때: 사진 앱에 저장해 둔 NAI 이미지를 다시 갤러리로 가져와요. 프롬프트·시드·캐릭터는 PNG 안 정보로 되살리고, 사진 앱에서 하트한 사진은 ★로 가져와요")
+                                .font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                Button {
+                                    importAll()
+                                } label: {
+                                    Label(importing ?? "'NAI Studio' 앨범 전부", systemImage: "square.and.arrow.down.on.square")
+                                }
+                                .disabled(importing != nil)
+                                PhotosPicker(selection: $importItems, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
+                                    Label("골라서", systemImage: "photo.on.rectangle")
+                                }
+                                .disabled(importing != nil)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                             Toggle("앨범에 저장하면 앱에서는 지우기 (★ 제외)", isOn: $store.lib.settings.autoDelete)
                             Stepper("최대 \(store.lib.settings.keep)장 보관", value: $store.lib.settings.keep, in: 20...2000, step: 10)
                             HStack {
@@ -234,6 +296,7 @@ struct GalleryView: View {
             }
             }
             .navigationTitle("갤러리")
+            .onChange(of: importItems) { importPicked(importItems) }
             .navigationBarTitleDisplayMode(.inline)
             // 선택 중에는 탭 막대를 숨겨 아래 도구 막대와 겹치지 않게 (사진 앱처럼)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)

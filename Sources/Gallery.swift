@@ -60,10 +60,15 @@ final class Gallery {
         items.reduce(0) { $0 + $1.bytes } + items.count * 40_000
     }
 
-    func add(png: Data, comp: Composition, seed: UInt32, model: String) throws -> ImageRecord {
+    func add(png: Data, comp: Composition, seed: UInt32, model: String, date: Date = Date(), fav: Bool = false, saved: Bool = false) throws -> ImageRecord {
         let df = DateFormatter()
         df.dateFormat = "yyyyMMdd-HHmmss"
-        let id = "\(df.string(from: Date()))-\(seed)"
+        var id = "\(df.string(from: date))-\(seed)"
+        var n = 2
+        while FileManager.default.fileExists(atPath: imageURL(id).path) || items.contains(where: { $0.id == id }) {
+            id = "\(df.string(from: date))-\(seed)-\(n)"
+            n += 1
+        }
         try png.write(to: imageURL(id), options: .atomic)
         if let img = UIImage(data: png) {
             let w: CGFloat = 360
@@ -73,10 +78,74 @@ final class Gallery {
                 cache.setObject(t, forKey: id as NSString)
             }
         }
-        let rec = ImageRecord(id: id, date: Date(), seed: seed, model: model, comp: comp, bytes: png.count)
+        let rec = ImageRecord(id: id, date: date, seed: seed, model: model, comp: comp, fav: fav, saved: saved, bytes: png.count)
         items.insert(rec, at: 0)
         saveIndex()
         return rec
+    }
+
+    /// 사진 앱에 있던 NAI PNG를 갤러리 기록으로 되살린다 (프롬프트·시드·캐릭터, 알 수 있으면 프리셋)
+    func record(fromPNG d: Data, date: Date, fav: Bool, lib: Library, db: TagDB?) throws -> ImageRecord? {
+        let p = PNGMeta.prompt(from: d)
+        let seed = UInt32(clamping: p?.settings.seed ?? 0)
+        // 이미 있는 사진은 건너뛴다 (같은 시드·같은 크기)
+        if items.contains(where: { $0.seed == seed && $0.bytes == d.count }) { return nil }
+        var labels: [String] = []
+        var presetID: String?
+        if let info = PhotoAlbums.info(fromPNG: d, lib: lib, db: db) {
+            if let name = info.preset { labels.append("🎲 프리셋: " + name) }
+            presetID = info.presetID
+        }
+        let chars: [CharPrompt] = (p?.chars ?? []).map { c in
+            let pos = PromptBuilder.parsePos(c.pos)
+            return CharPrompt(prompt: c.prompt, uc: c.uc, x: pos?.0 ?? 0.5, y: pos?.1 ?? 0.5, hasPos: pos != nil)
+        }
+        for (i, c) in chars.enumerated() {
+            let name = PhotoAlbums.charKey(c.prompt, lib: lib, db: db)
+            if name != "캐릭터 없음" { labels.append("캐릭터 \(i + 1): \(name)") }
+        }
+        var comp = Composition(main: p?.main ?? "", neg: p?.neg ?? "", chars: chars, labels: labels, used: [])
+        comp.presetID = presetID
+        return try add(png: d, comp: comp, seed: seed, model: lib.settings.model, date: date, fav: fav, saved: true)
+    }
+
+    /// 사진 앱 'NAI Studio' 앨범의 사진을 전부 갤러리로 가져온다. (가져온 장 수, 건너뛴 장 수)
+    func importFromPhotos(lib: Library, db: TagDB?, progress: @escaping (String) -> Void) async throws -> (Int, Int) {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized || status == .limited else { throw AppError("사진 접근 권한이 없어요 — 설정 앱에서 허용해 주세요") }
+        let o = PHFetchOptions()
+        o.predicate = NSPredicate(format: "title = %@", PhotoAlbums.allTitle)
+        guard let album = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: o).firstObject else {
+            throw AppError("사진 앱에 'NAI Studio' 앨범이 없어요. 사진을 골라서 가져오기를 써 주세요")
+        }
+        let opts = PHFetchOptions()
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        var assets: [PHAsset] = []
+        PHAsset.fetchAssets(in: album, options: opts).enumerateObjects { a, _, _ in assets.append(a) }
+        var added = 0, skipped = 0
+        for (k, a) in assets.enumerated() {
+            progress("가져오는 중 \(k + 1)/\(assets.count)")
+            guard let d = await PhotoAlbums.original(a), UIImage(data: d) != nil else { skipped += 1; continue }
+            let date = (a.creationDate ?? Date()).addingTimeInterval(Double(k) * 0.001)
+            if try record(fromPNG: d, date: date, fav: a.isFavorite, lib: lib, db: db) != nil { added += 1 } else { skipped += 1 }
+        }
+        items.sort { $0.date > $1.date }
+        saveIndex()
+        return (added, skipped)
+    }
+
+    /// 사진 골라서 가져오기 (데이터와 날짜)
+    func importPNGs(_ list: [(Data, Date?, Bool)], lib: Library, db: TagDB?) throws -> (Int, Int) {
+        var added = 0, skipped = 0
+        let now = Date()
+        for (k, e) in list.enumerated() {
+            guard UIImage(data: e.0) != nil else { skipped += 1; continue }
+            let date = e.1 ?? now.addingTimeInterval(Double(k - list.count))
+            if try record(fromPNG: e.0, date: date, fav: e.2, lib: lib, db: db) != nil { added += 1 } else { skipped += 1 }
+        }
+        items.sort { $0.date > $1.date }
+        saveIndex()
+        return (added, skipped)
     }
 
     func record(_ id: String) -> ImageRecord? { items.first { $0.id == id } }
