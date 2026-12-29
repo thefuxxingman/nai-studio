@@ -337,6 +337,8 @@ struct InpaintView: View {
     init(source: InpaintSource) {
         self.source = source
         _base = State(initialValue: source.image)
+        // 기본은 이 이미지의 프롬프트 (정보가 없을 때만 지금 프롬프트 탭)
+        _useOriginal = State(initialValue: source.comp != nil)
         let px = CGSize(width: source.image.size.width * source.image.scale, height: source.image.size.height * source.image.scale)
         let (fw, fh) = Mask.fitSize(px)
         _w = State(initialValue: fw)
@@ -493,13 +495,13 @@ struct InpaintSettings: View {
                 }
                 Section {
                     Picker("프롬프트", selection: $useOriginal) {
-                        Text("지금 프롬프트 탭").tag(false)
                         Text("이 이미지 프롬프트").tag(true)
+                        Text("지금 프롬프트 탭").tag(false)
                     }
                     .pickerStyle(.segmented)
                     .disabled(!hasOriginal)
                 } footer: {
-                    Text(hasOriginal ? "NAI처럼 기본은 지금 프롬프트 탭에 적힌 프롬프트예요" : "이 이미지에는 프롬프트 정보가 없어서 지금 프롬프트 탭을 써요")
+                    Text(hasOriginal ? "기본은 이 이미지를 만든 프롬프트(캐릭터·위치 포함)예요. 바꾼 내용으로 그리고 싶으면 지금 프롬프트 탭을 고르세요" : "이 이미지에는 프롬프트 정보가 없어서 지금 프롬프트 탭을 써요")
                 }
                 Section {
                     LabeledContent("모델", value: NAIClient.inpaintModel(store.lib.settings.model))
