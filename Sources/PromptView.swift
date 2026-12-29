@@ -781,11 +781,13 @@ struct GenBar: View {
         return "\(d.0)×\(d.1) · \(s.steps)스텝"
     }
 
-    /// 1장 버튼 옆 작은 표시: 참조 비용, 또는 무료 조건을 넘으면 '유료'
+    /// 1장 버튼 옆 작은 표시: 이번 1장의 예상 Anlas (참조 + 무료 조건을 넘은 해상도·스텝). 무료면 없음, 140 넘으면 '불가'
     private var costLabel: String? {
-        if gen.refCount > 0 { return "\(gen.refCost) Anlas" }
-        if NAIClient.guardCheck(store.lib.settings) != nil || gen.opusEmpty { return "유료" }
-        return nil
+        let s = store.lib.settings
+        let free = NAIClient.guardCheck(s) == nil && !gen.opusEmpty
+        if free && gen.refCount == 0 { return nil }
+        guard let n = AnlasCost.generation(s, refs: gen.refCount, quotaEmpty: gen.opusEmpty) else { return "불가" }
+        return "\(n)"
     }
 
     var body: some View {
@@ -847,24 +849,32 @@ struct GenBar: View {
                     HStack(spacing: 4) {
                         Text("1장")
                         if let c = costLabel {
-                            Text(c)
-                                .font(.caption2.bold())
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.orange.opacity(0.22)))
-                                .foregroundStyle(.orange)
+                            // NAI 웹처럼 보석 표시 + 숫자 (= Anlas)
+                            HStack(spacing: 2) {
+                                if c != "불가" { Image(systemName: "diamond.fill").font(.system(size: 7, weight: .bold)) }
+                                Text(c)
+                            }
+                            .font(.caption2.bold().monospacedDigit())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.orange.opacity(0.22)))
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel(c == "불가" ? "너무 커서 생성 불가" : "\(c) Anlas")
                         }
                     }
                     .lineLimit(1)
+                    .fixedSize()
                 }
                 .buttonStyle(.bordered)
+                .layoutPriority(1)
                 .disabled(gen.busy || gen.running)
                 if gen.running {
                     Button("정지", role: .destructive) { gen.stop() }
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button { gen.start() } label: { Label("연속", systemImage: "play.fill") }
+                    Button { gen.start() } label: { Label("연속", systemImage: "play.fill").fixedSize() }
                         .buttonStyle(.borderedProminent)
+                        .layoutPriority(1)
                         .disabled(gen.busy || gen.refCount > 0)
                         .contextMenu {
                             Button { onSettings() } label: { Label("연속 생성 설정", systemImage: "gearshape") }

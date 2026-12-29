@@ -7,9 +7,7 @@ struct GalleryView: View {
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
-    @State private var organizing: String?
     @State private var importing: String?
-    @State private var importItems: [PhotosPickerItem] = []
     @State private var selecting = false
     @State private var sel = Set<String>()
     @State private var saving = false
@@ -33,62 +31,6 @@ struct GalleryView: View {
             case .oldest: return "오래된순"
             case .byChar: return "캐릭터별"
             }
-        }
-    }
-
-    /// 사진 앱 'NAI Studio' 앨범을 전부 갤러리로
-    private func importAll() {
-        importing = "준비 중…"
-        Task {
-            do {
-                let (a, b) = try await gallery.importFromPhotos(lib: store.lib, db: tagDB.ready ? tagDB : nil) { importing = $0 }
-                gen.message = "\(a)장 가져왔어요" + (b > 0 ? " · \(b)장은 이미 있거나 읽지 못해서 건너뜀" : "")
-            } catch {
-                gen.message = error.localizedDescription
-            }
-            importing = nil
-        }
-    }
-
-    /// 고른 사진을 갤러리로
-    private func importPicked(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        importing = "읽는 중…"
-        Task {
-            var list: [(Data, Date?, Bool)] = []
-            for (k, it) in items.enumerated() {
-                importing = "읽는 중 \(k + 1)/\(items.count)"
-                guard let d = try? await it.loadTransferable(type: Data.self) else { continue }
-                var date: Date?
-                var fav = false
-                if let id = it.itemIdentifier, let a = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
-                    date = a.creationDate
-                    fav = a.isFavorite
-                }
-                list.append((d, date, fav))
-            }
-            do {
-                let (a, b) = try gallery.importPNGs(list, lib: store.lib, db: tagDB.ready ? tagDB : nil)
-                gen.message = "\(a)장 가져왔어요" + (b > 0 ? " · \(b)장은 이미 있거나 읽지 못해서 건너뜀" : "")
-            } catch {
-                gen.message = error.localizedDescription
-            }
-            importing = nil
-            importItems = []
-        }
-    }
-
-    /// 사진 앱 'NAI Studio' 앨범에 이미 있는 사진을 프리셋 앨범으로
-    private func organize() {
-        organizing = "준비 중…"
-        Task {
-            do {
-                let n = try await gallery.organizePhotos(lib: store.lib, db: tagDB.ready ? tagDB : nil) { organizing = $0 }
-                gen.message = n > 0 ? "사진 \(n)장을 프리셋 앨범으로 나눴어요" : "새로 나눌 사진이 없어요"
-            } catch {
-                gen.message = error.localizedDescription
-            }
-            organizing = nil
         }
     }
 
@@ -186,6 +128,52 @@ struct GalleryView: View {
         }
     }
 
+    /// 맨 위 저장 공간 칸 (장 수·용량, 보관 한도, 앱 안 이미지 지우기)
+    private var storageSection: some View {
+        @Bindable var store = store
+        let savedCount = gallery.items.filter { $0.saved && !$0.fav }.count
+        let nofavCount = gallery.items.filter { !$0.fav }.count
+        return DisclosureGroup(isExpanded: $showStorage) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("이미지는 이 앱 안에 저장돼요 (아이폰 설정 › 일반 › 저장 공간에서 이 앱 용량으로 보여요). 지우면 그만큼 돌아와요.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("보관 한도")
+                    Spacer()
+                    Picker("보관 한도", selection: $store.lib.settings.keep) {
+                        ForEach(keepOptions, id: \.self) { n in
+                            Text(n <= 0 ? "한도 없음" : "\(n)장").tag(n)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+                Text(store.lib.settings.keep <= 0
+                     ? "앱이 알아서 지우지 않아요"
+                     : "새로 생성할 때 한도를 넘으면 ★ 아닌 것 중 오래된 것부터 앱에서 지워요")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("사진 앱에 저장하면 앱에서는 지우기 (★ 제외)", isOn: $store.lib.settings.autoDelete)
+                Menu {
+                    Button("사진 앱에 저장한 것 (★ 제외) · \(savedCount)장") { clean = .saved }
+                        .disabled(savedCount == 0)
+                    Button("★ 아닌 것 전부 · \(nofavCount)장") { clean = .nofav }
+                    Button("★ 포함 전부 · \(gallery.items.count)장", role: .destructive) { clean = .all }
+                } label: {
+                    Label("앱 안 이미지 지우기", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(gallery.items.isEmpty)
+                Text("앱 안에 있는 사본만 지워요. 사진 앱에 저장한 사진은 그대로 남아요. 칸 오른쪽 위 구름✓ 표시가 사진 앱에 저장한 사진이에요. 사진 앱에서 가져오기·프리셋 앨범 나누기는 설정 탭에 있어요")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.top, 6)
+        } label: {
+            Text("\(gallery.items.count)장 · \(byteText(gallery.totalBytes))")
+                .font(.subheadline)
+        }
+        .padding(.horizontal)
+    }
+
     enum CleanKind: String, Identifiable {
         case saved, nofav, all, selected
         var id: String { rawValue }
@@ -194,58 +182,11 @@ struct GalleryView: View {
     private let cols = [GridItem(.adaptive(minimum: 104), spacing: 3)]
 
     var body: some View {
-        @Bindable var store = store
         NavigationStack {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    DisclosureGroup(isExpanded: $showStorage) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("이미지는 이 앱 안에 저장돼요 (아이폰 설정 › 일반 › 저장 공간에서 이 앱 용량으로 보여요). 지우면 그만큼 돌아와요.")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text("사진 앱에 저장하면 'NAI Studio' 앨범과 함께 'NAI Studio 프리셋' 폴더의 프리셋별 앨범에도 들어가요. 앨범 안에서는 같은 캐릭터끼리 붙어 있어요 (앨범 정렬이 '사용자 지정 순서'일 때)")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Button {
-                                organize()
-                            } label: {
-                                Label(organizing ?? "사진 앱에 이미 저장한 것도 프리셋별로 나누기", systemImage: "rectangle.stack.badge.plus")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(organizing != nil)
-                            Text("예전 앱에서 옮길 때: 사진 앱에 저장해 둔 NAI 이미지를 다시 갤러리로 가져와요. 프롬프트·시드·캐릭터는 PNG 안 정보로 되살리고, 사진 앱에서 하트한 사진은 ★로 가져와요")
-                                .font(.caption).foregroundStyle(.secondary)
-                            HStack {
-                                Button {
-                                    importAll()
-                                } label: {
-                                    Label(importing ?? "'NAI Studio' 앨범 전부", systemImage: "square.and.arrow.down.on.square")
-                                }
-                                .disabled(importing != nil)
-                                PhotosPicker(selection: $importItems, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
-                                    Label("골라서", systemImage: "photo.on.rectangle")
-                                }
-                                .disabled(importing != nil)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            Toggle("앨범에 저장하면 앱에서는 지우기 (★ 제외)", isOn: $store.lib.settings.autoDelete)
-                            Stepper("최대 \(store.lib.settings.keep)장 보관", value: $store.lib.settings.keep, in: 20...2000, step: 10)
-                            HStack {
-                                Button("저장한 것 지우기") { clean = .saved }
-                                    .disabled(!gallery.items.contains { $0.saved && !$0.fav })
-                                Button("★ 빼고 전부") { clean = .nofav }
-                                Button("전부", role: .destructive) { clean = .all }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .padding(.top, 6)
-                    } label: {
-                        Text("\(gallery.items.count)장 · \(byteText(gallery.totalBytes))")
-                            .font(.subheadline)
-                    }
-                    .padding(.horizontal)
+                    storageSection
 
                     if gallery.items.isEmpty {
                         Text("아직 생성한 이미지가 없어요")
@@ -296,7 +237,6 @@ struct GalleryView: View {
             }
             }
             .navigationTitle("갤러리")
-            .onChange(of: importItems) { importPicked(importItems) }
             .navigationBarTitleDisplayMode(.inline)
             // 선택 중에는 탭 막대를 숨겨 아래 도구 막대와 겹치지 않게 (사진 앱처럼)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
@@ -306,6 +246,21 @@ struct GalleryView: View {
             .onChange(of: labelFilter) { frames.map = [:] }
             .onChange(of: favOnly) { frames.map = [:] }
             .toolbar {
+                if !selecting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if importing != nil {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text(importing ?? "").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } else {
+                            PhotoPickImportButton(busy: $importing) {
+                                Image(systemName: "photo.badge.plus")
+                            }
+                            .accessibilityLabel("사진 앱에서 가져오기")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button(selecting ? "완료" : "선택") {
                         selecting.toggle()
@@ -330,7 +285,7 @@ struct GalleryView: View {
             .confirmationDialog(cleanTitle, isPresented: Binding(get: { clean != nil }, set: { if !$0 { clean = nil } }), titleVisibility: .visible) {
                 Button("지우기", role: .destructive) { doClean() }
             } message: {
-                Text("사진 앱에 저장한 사본은 그대로 남아요")
+                Text(cleanNote)
             }
         }
     }
@@ -341,16 +296,19 @@ struct GalleryView: View {
         var id: String { name }
     }
 
-    /// 캐릭터별 묶음 (화면 순서대로)
+    /// 캐릭터별 묶음: 캐릭터 이름순(이름 없음은 맨 끝). 사진을 지우거나 저장해도 묶음 순서가 바뀌지 않게
+    /// (예전엔 각 캐릭터의 가장 최근 사진 순이라, 하나 지우면 묶음이 통째로 뒤로 밀려 건너뛰는 일이 생겼다)
     private var charGroups: [CharGroup] {
-        var order: [String] = []
+        let none = "이름 없음"
         var map: [String: [ImageRecord]] = [:]
         for r in filtered {
-            let k = Self.chars(r).first ?? "이름 없음"
-            if map[k] == nil { order.append(k) }
-            map[k, default: []].append(r)
+            map[Self.chars(r).first ?? none, default: []].append(r)
         }
-        return order.map { CharGroup(name: $0, items: map[$0] ?? []) }
+        let names = map.keys.sorted { a, b in
+            if a == none || b == none { return b == none && a != none }
+            return a.localizedStandardCompare(b) == .orderedAscending
+        }
+        return names.map { CharGroup(name: $0, items: map[$0] ?? []) }
     }
 
     /// 화면에 보이는 순서 (드래그 선택 범위 계산용)
@@ -430,14 +388,36 @@ struct GalleryView: View {
             .id(r.id)
     }
 
+    /// 보관 한도 고르기 (0 = 한도 없음). 예전에 10장 단위로 맞춘 값도 그대로 보이게
+    private var keepOptions: [Int] {
+        var o = [100, 200, 300, 500, 1000, 2000, 3000]
+        let cur = store.lib.settings.keep
+        if cur > 0 && !o.contains(cur) { o.append(cur); o.sort() }
+        return o + [0]
+    }
+
     private var cleanTitle: String {
         switch clean {
-        case .saved: return "앨범에 저장한 이미지 \(gallery.items.filter { $0.saved && !$0.fav }.count)장을 지울까요?"
-        case .nofav: return "★ 아닌 이미지 \(gallery.items.filter { !$0.fav }.count)장을 지울까요?"
-        case .all: return "★ 포함 모든 이미지 \(gallery.items.count)장을 지울까요?"
+        case .saved: return "사진 앱에 저장한 이미지 \(gallery.items.filter { $0.saved && !$0.fav }.count)장(★ 제외)을 앱에서 지울까요?"
+        case .nofav: return "★ 아닌 이미지 \(gallery.items.filter { !$0.fav }.count)장을 앱에서 지울까요?"
+        case .all: return "★ 포함 모든 이미지 \(gallery.items.count)장을 앱에서 지울까요?"
         case .selected: return "고른 \(sel.count)장을 지울까요?"
         case nil: return ""
         }
+    }
+
+    /// 지우기 전에: 사진 앱에 없는 것도 섞여 있으면 영영 사라진다고 알려 준다
+    private var cleanNote: String {
+        let ids: [ImageRecord]
+        switch clean {
+        case .saved: return "사진 앱에 저장한 사본은 그대로 남아요"
+        case .nofav: ids = gallery.items.filter { !$0.fav }
+        case .all: ids = gallery.items
+        case .selected: ids = gallery.items.filter { sel.contains($0.id) }
+        case nil: return ""
+        }
+        let unsaved = ids.filter { !$0.saved }.count
+        return unsaved > 0 ? "이 중 \(unsaved)장은 사진 앱에 저장하지 않은 거라 지우면 되돌릴 수 없어요" : "모두 사진 앱에 저장한 거라 사진 앱 사본은 그대로 남아요"
     }
 
     private func doClean() {
@@ -483,6 +463,9 @@ struct ImageViewer: View {
     @State private var chrome = true
     @State private var saving = false
     @State private var inpaintSrc: InpaintSource?
+    @State private var toolTab: ImageToolsSheet.Tab?
+    /// 도구로 새로 만든 사진 (새 id, 원본 id) — 필터로 보던 목록에서도 원본 바로 뒤에 보이게
+    @State private var made: [(String, String)] = []
     @State private var importing: ImportedPrompt?
     @State private var confirmDelete = false
     /// 밀기 상태 (사진과 배경만 이걸 읽어서, 끄는 동안 화면 전체가 다시 그려지지 않게)
@@ -506,9 +489,13 @@ struct ImageViewer: View {
     /// 넘겨 볼 목록: 필터로 보던 것 중 아직 남아 있는 것, 아니면 전체
     private var list: [ImageRecord] {
         guard let ids else { return gallery.items }
+        var order = ids
+        for (n, src) in made where !order.contains(n) {
+            if let i = order.firstIndex(of: src) { order.insert(n, at: i + 1) } else { order.insert(n, at: 0) }
+        }
         var map: [String: ImageRecord] = [:]
         for r in gallery.items { map[r.id] = r }
-        return ids.compactMap { map[$0] }
+        return order.compactMap { map[$0] }
     }
 
     /// 위쪽 가운데 칩: 프리셋 이름, 캐릭터 이름
@@ -579,13 +566,20 @@ struct ImageViewer: View {
                     Spacer()
                     Button { showInfo = true } label: { Label("정보", systemImage: "info.circle") }
                     Spacer()
-                    Button {
-                        let id = current
-                        Task {
-                            if let img = await gallery.full(id) { inpaintSrc = InpaintSource(image: img, comp: gallery.record(id)?.comp) }
-                        }
-                    } label: { Label("인페인트", systemImage: "paintbrush.pointed") }
-                    .disabled(gen.busy)
+                    Menu {
+                        Button {
+                            let id = current
+                            Task {
+                                if let img = await gallery.full(id) { inpaintSrc = InpaintSource(image: img, comp: gallery.record(id)?.comp) }
+                            }
+                        } label: { Label("인페인트", systemImage: "paintbrush.pointed") }
+                        Button { toolTab = .enhance } label: { Label("Enhance (다듬기)", systemImage: "sparkles") }
+                        Button { toolTab = .upscale } label: { Label("업스케일 (키우기)", systemImage: "arrow.up.left.and.arrow.down.right") }
+                        Button { toolTab = .director } label: { Label("디렉터 도구 (배경·선화·표정…)", systemImage: "wand.and.stars") }
+                    } label: {
+                        Label("편집", systemImage: "wand.and.stars")
+                    }
+                    .disabled(gen.busy || gen.running)
                     Spacer()
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Label("삭제", systemImage: "trash").foregroundStyle(.red)
@@ -605,6 +599,13 @@ struct ImageViewer: View {
                 Button("지우기", role: .destructive) { deleteCurrent() }
             }
             .fullScreenCover(item: $inpaintSrc) { src in InpaintView(source: src) }
+            .sheet(item: $toolTab) { t in
+                ImageToolsSheet(recordID: current, start: t) { newID in
+                    made.append((newID, current))
+                    current = newID
+                }
+                .presentationDetents([.large])
+            }
             .containerBackground(.clear, for: .navigation)
         }
     }

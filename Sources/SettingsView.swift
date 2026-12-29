@@ -46,6 +46,8 @@ struct SettingsView: View {
                     Text("NovelAI 웹 → 설정(톱니) → 계정 → 'Get Persistent API Token'에서 받아요. 이 기기 키체인에만 저장돼요")
                 }
 
+                PhotoAppSection()
+
                 Section {
                     LabeledContent("태그 사전", value: tagDB.ready ? "\(tagDB.count)개 · \(tagDB.version)" : "없음")
                     TagDBStatusRow()

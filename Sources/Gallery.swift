@@ -201,7 +201,9 @@ final class Gallery {
         saveIndex()
     }
 
+    /// 보관 한도를 넘는 것(★ 제외, 오래된 것부터)을 지운다. 0 이하는 한도 없음
     func prune(keep: Int) {
+        guard keep > 0 else { return }
         let extra = items.filter { !$0.fav }.dropFirst(max(20, keep))
         if !extra.isEmpty { delete(Set(extra.map(\.id))) }
     }

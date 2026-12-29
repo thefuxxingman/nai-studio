@@ -112,7 +112,7 @@ struct GenerationSections: View {
             }
         } footer: {
             if dims.0 * dims.1 > 1_048_576 {
-                Text("1024×1024보다 커서 Opus여도 Anlas가 들어요").foregroundStyle(.orange)
+                Text("1024×1024보다 커서 Opus여도 Anlas가 들어요 · 1장에 " + AnlasCost.text(AnlasCost.image(width: dims.0, height: dims.1, steps: s.steps)) + " (\(s.steps)스텝 기준)").foregroundStyle(.orange)
             }
         }
 
@@ -154,7 +154,7 @@ struct GenerationSections: View {
             Toggle("무료 조건 넘으면 생성 안 함", isOn: $store.lib.settings.guardFree)
         } footer: {
             let over = NAIClient.guardCheck(s)
-            Text((over.map { "⚠️ 지금 설정은 Anlas가 들어요: \($0)" } ?? "무료 조건 안이에요 (\(dims.0)×\(dims.1), \(s.steps)스텝, 1장).")
+            Text((over.map { "⚠️ 지금 설정은 Anlas가 들어요 (1장에 약 " + AnlasCost.text(AnlasCost.image(width: dims.0, height: dims.1, steps: s.steps)) + "): \($0)" } ?? "무료 조건 안이에요 (\(dims.0)×\(dims.1), \(s.steps)스텝, 1장).")
                  + " 랜덤 프리셋으로 생성할 때는 크기·스텝 등을 각 프리셋의 원본 이미지 설정으로 바꿔요")
         }
     }
