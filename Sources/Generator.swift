@@ -28,6 +28,10 @@ final class Generator {
     private(set) var pinnedTotal: Int?
     /// 고정 반복 전의 다음 조합 (끝나면 되돌린다)
     @ObservationIgnored private var beforePinned: Composition?
+    /// 이번 연속 생성이 정밀 참조를 쓰는지, 지금까지 쓴 Anlas와 예상치 (한 줄 표시용)
+    private(set) var runRefs = false
+    private(set) var runSpent = 0
+    private(set) var runExpected = 0
     @ObservationIgnored private var batchDone = false
     @ObservationIgnored private var fp = 0
 
@@ -173,11 +177,11 @@ final class Generator {
 
     // MARK: 생성
 
-    /// allowRefs: 정밀 참조를 보낼지 (연속 생성에서는 false — 참조는 1장 생성에서만)
+    /// allowRefs: 정밀 참조를 보낼지 (연속 생성은 예상 Anlas를 확인하고 시작했을 때만 true)
     func generateOne(allowRefs: Bool = false) async throws {
         let token = store.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { throw AppError("설정 탭에서 API 토큰을 넣어 주세요") }
-        if refCount > 0 && !allowRefs { throw AppError("정밀 참조가 켜져 있어요 — 참조는 1장 생성에서만 써요") }
+        if refCount > 0 && !allowRefs { throw AppError("정밀 참조가 켜져 있어요 — 예상 Anlas를 확인하고 시작해 주세요") }
         var c = composition()
         let s = effectiveSettings(c)
         if s.guardFree, let why = NAIClient.guardCheck(s) { throw AppError("⛔ 무료 조건 초과: \(why)") }
@@ -217,11 +221,18 @@ final class Generator {
         if let b = before, let a = anlas, a < b, message == "생성 완료" { message = "생성 완료 · Anlas \(b - a) 사용" }
     }
 
-    /// 이 구성(갤러리 사진의 프롬프트) 그대로 N장 연속 생성
-    func startPinned(_ c: Composition, count: Int) {
+    /// 연속 생성 예상 Anlas (1장, 총). 지금 조합(또는 고정 구성)의 크기·스텝 + 정밀 참조. nil = 1장이 140을 넘어 생성 불가
+    func runEstimate(total: Int, pinnedComp: Composition? = nil) -> (per: Int, total: Int)? {
+        let s = (pinnedComp ?? current).map { effectiveSettings($0) } ?? settings
+        guard let per = AnlasCost.generation(s, refs: refCount, quotaEmpty: opusEmpty) else { return nil }
+        return (per, per * max(1, total))
+    }
+
+    /// 이 구성(갤러리 사진의 프롬프트) 그대로 N장 연속 생성. 정밀 참조가 켜져 있으면 acceptRefs(예상 Anlas 확인)가 필요
+    func startPinned(_ c: Composition, count: Int, acceptRefs: Bool = false) {
         guard !running, !busy else { message = "다른 생성이 끝난 뒤에 해 주세요"; return }
-        if refCount > 0 {
-            message = "정밀 참조를 켜 두면 연속 생성은 못 해요 — 참조를 끄고 해 주세요"
+        if refCount > 0 && !acceptRefs {
+            message = "정밀 참조가 켜져 있어요 — 예상 Anlas를 확인하고 시작해 주세요"
             return
         }
         beforePinned = current
@@ -229,16 +240,17 @@ final class Generator {
         p.labels.removeAll { $0 == "인페인트" || $0.hasPrefix("도구: ") || $0.hasPrefix("정밀 참조") }
         pinned = p
         pinnedTotal = max(1, count)
-        Task { await loop() }
+        Task { await loop(refs: refCount > 0) }
     }
 
-    func start() {
+    /// 연속 생성. 정밀 참조가 켜져 있으면 acceptRefs(예상 Anlas 확인)가 필요
+    func start(acceptRefs: Bool = false) {
         guard !running, !busy else { return }
-        if refCount > 0 {
-            message = "정밀 참조를 켜 두면 연속 생성은 못 해요 (1장씩만)"
+        if refCount > 0 && !acceptRefs {
+            message = "정밀 참조가 켜져 있어요 — 예상 Anlas를 확인하고 시작해 주세요"
             return
         }
-        Task { await loop() }
+        Task { await loop(refs: refCount > 0) }
     }
 
     // MARK: 인페인트
@@ -321,10 +333,14 @@ final class Generator {
 
     private func rnd(_ a: Double, _ b: Double) -> Double { Double.random(in: min(a, b)...max(a, b)) }
 
-    private func loop() async {
+    /// refs: 정밀 참조를 매 장 보낸다 (예상만큼은 Anlas가 줄어도 계속, 예상보다 많이 줄면 멈춤)
+    private func loop(refs: Bool = false) async {
         running = true
         stopRequested = false
         loopCount = 0
+        runRefs = refs
+        runSpent = 0
+        runExpected = 0
         UIApplication.shared.isIdleTimerDisabled = true
         var why = "완료"
         var sinceBreak = 0
@@ -346,15 +362,23 @@ final class Generator {
             if loopCount >= runTotal { why = "\(runTotal)장 다 만듦"; break }
             await waitActive()
             batchDone = false
+            if refs {
+                // 이번 장 예상 (랜덤 프리셋이면 프리셋마다 크기가 달라서 장마다 다시 잰다)
+                guard let per = AnlasCost.generation(effectiveSettings(composition()), refs: refCount, quotaEmpty: opusEmpty) else {
+                    why = "1장에 140 Anlas가 넘는 크기라 멈춤"; break
+                }
+                if let a = anlas, a < per { why = "Anlas가 모자라요 (남은 \(a), 1장에 약 \(per))"; break }
+                runExpected += per
+            }
             do {
-                try await generateOne(allowRefs: false)
+                try await generateOne(allowRefs: refs)
             } catch {
                 if error is URLError, !stopRequested {
                     // 네트워크가 잠깐 끊긴 경우 한 번만 다시 시도
                     await waitActive()
                     await nap(rnd(8, 15))
                     if stopRequested { break }
-                    do { try await generateOne(allowRefs: false) } catch { why = error.localizedDescription; break }
+                    do { try await generateOne(allowRefs: refs) } catch { why = error.localizedDescription; break }
                 } else {
                     why = error.localizedDescription
                     break
@@ -366,7 +390,15 @@ final class Generator {
             await refreshAccount()
             if let a = anlas {
                 if let a0 = anlas0 {
-                    if a < a0 { why = "Anlas가 줄었어요 (\(a0) → \(a)) — 멈춤"; break }
+                    if refs {
+                        // 정밀 참조: 예상만큼은 괜찮고, 예상보다 많이 줄면 멈춘다 (오차 여유: 3 또는 10%)
+                        runSpent = max(0, a0 - a)
+                        if runSpent > runExpected + max(3, runExpected / 10) {
+                            why = "예상보다 Anlas가 많이 줄었어요 (예상 \(runExpected), 실제 \(runSpent)) — 멈춤"; break
+                        }
+                    } else if a < a0 {
+                        why = "Anlas가 줄었어요 (\(a0) → \(a)) — 멈춤"; break
+                    }
                 } else {
                     anlas0 = a
                 }
@@ -393,7 +425,7 @@ final class Generator {
             beforePinned = nil
         }
         UIApplication.shared.isIdleTimerDisabled = false
-        message = "연속 생성 종료: \(why) (\(loopCount)장)"
+        message = "연속 생성 종료: \(why) (\(loopCount)장" + (refs && runSpent > 0 ? " · Anlas \(runSpent) 사용)" : ")")
         if wasBG { BackgroundRun.notify("연속 생성 끝", "\(why) (\(loopCount)장)") }
     }
 }

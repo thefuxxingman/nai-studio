@@ -114,6 +114,11 @@ struct GenIsland: View {
                     }
                 }
                 if expanded {
+                    if gen.running && gen.runRefs {
+                        Text("Anlas 사용 \(gen.runSpent) / 예상 \(gen.runExpected)")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.orange)
+                    }
                     ForEach(Array(details.enumerated()), id: \.offset) { _, l in
                         Text(l).font(.system(size: 11)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                     }

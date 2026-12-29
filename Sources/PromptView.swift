@@ -372,7 +372,7 @@ struct PromptView: View {
             if !store.lib.refs.isEmpty {
                 Button { exportRefZip() } label: { Label("NAI zip으로 내보내기", systemImage: "square.and.arrow.up") }
             }
-            Text("캐릭터·화풍·의상을 이미지로 따라 그려요 (V5). 켜 둔 참조 1장마다 생성할 때마다 \(RefFiles.costPerRef) Anlas가 들어요 (Opus 무료 생성도). 참조를 켜면 연속 생성은 못 하고, 인페인트에는 안 쓰여요.")
+            Text("캐릭터·화풍·의상을 이미지로 따라 그려요 (V5). 켜 둔 참조 1장마다 생성할 때마다 \(RefFiles.costPerRef) Anlas가 들어요 (Opus 무료 생성도). 연속 생성도 돼요 — 시작할 때 설정한 장수만큼의 예상 Anlas를 보여 주고, 예상보다 많이 줄면 멈춰요. 인페인트에는 안 쓰여요.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -769,6 +769,8 @@ struct GenBar: View {
     @Binding var showPreview: Bool
     var onLatest: () -> Void = {}
     var onSettings: () -> Void = {}
+    /// 정밀 참조를 켠 채 연속 생성: 예상 Anlas 확인
+    @State private var confirmRefRun = false
 
     private var latestID: String? {
         if let id = gen.lastID, gallery.record(id) != nil { return id }
@@ -779,6 +781,18 @@ struct GenBar: View {
         let s = store.lib.settings
         let d = s.dimensions
         return "\(d.0)×\(d.1) · \(s.steps)스텝"
+    }
+
+    private var refRunTitle: String { "정밀 참조 \(gen.refCount)개로 연속 생성" }
+
+    private var refRunMessage: String {
+        let n = store.lib.settings.total
+        guard let e = gen.runEstimate(total: n) else { return "지금 크기는 1장에 140 Anlas가 넘어서 생성할 수 없어요" }
+        var t = "1장에 약 \(e.per) Anlas × \(n)장 = 총 약 \(e.total) Anlas"
+        if let a = gen.anlas { t += "\n지금 남은 Anlas: \(a)" + (a < e.total ? " (모자라면 거기서 멈춰요)" : "") }
+        t += "\n예상보다 많이 줄면 바로 멈춰요."
+        if store.lib.rp.on { t += " 랜덤 프리셋은 프리셋마다 크기가 달라 조금 달라질 수 있어요." }
+        return t
     }
 
     /// 1장 버튼 옆 작은 표시: 이번 1장의 예상 Anlas (참조 + 무료 조건을 넘은 해상도·스텝). 무료면 없음, 140 넘으면 '불가'
@@ -872,10 +886,12 @@ struct GenBar: View {
                     Button("정지", role: .destructive) { gen.stop() }
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button { gen.start() } label: { Label("연속", systemImage: "play.fill").fixedSize() }
+                    Button {
+                        if gen.refCount > 0 { confirmRefRun = true } else { gen.start() }
+                    } label: { Label("연속", systemImage: "play.fill").fixedSize() }
                         .buttonStyle(.borderedProminent)
                         .layoutPriority(1)
-                        .disabled(gen.busy || gen.refCount > 0)
+                        .disabled(gen.busy)
                         .contextMenu {
                             Button { onSettings() } label: { Label("연속 생성 설정", systemImage: "gearshape") }
                         }
@@ -883,6 +899,14 @@ struct GenBar: View {
             }
         }
         .padding(.horizontal)
+        .confirmationDialog(refRunTitle, isPresented: $confirmRefRun, titleVisibility: .visible) {
+            if let e = gen.runEstimate(total: store.lib.settings.total) {
+                Button("총 약 \(e.total) Anlas로 시작") { gen.start(acceptRefs: true) }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text(refRunMessage)
+        }
         .padding(.vertical, 8)
         .background(.bar)
     }

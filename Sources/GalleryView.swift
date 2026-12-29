@@ -661,10 +661,10 @@ struct ImageViewer: View {
             .alert("이 프롬프트로 몇 장 만들까요?", isPresented: $askRepeat) {
                 TextField("장 수", text: $repeatText)
                     .keyboardType(.numberPad)
-                Button("출력") { startRepeat() }
+                Button(repeatButtonTitle) { startRepeat() }
                 Button("취소", role: .cancel) {}
             } message: {
-                Text("이 사진의 프롬프트(캐릭터·위치 포함)로 바로 연속 생성해요. 장 사이 쉬는 간격은 연속 생성 설정을 따르고, Anlas가 줄면 멈춰요")
+                Text(repeatMessage)
             }
             .confirmationDialog("이 이미지를 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("지우기", role: .destructive) { deleteCurrent() }
@@ -778,12 +778,33 @@ struct ImageViewer: View {
         }
     }
 
+    private var repeatN: Int { min(max(Int(repeatText.trimmingCharacters(in: .whitespaces)) ?? repeatCount, 1), 500) }
+
+    private var repeatButtonTitle: String {
+        guard gen.refCount > 0, let r = rec, let e = gen.runEstimate(total: repeatN, pinnedComp: r.comp) else { return "출력" }
+        return "출력 (총 약 \(e.total) Anlas)"
+    }
+
+    private var repeatMessage: String {
+        var t = "이 사진의 프롬프트(캐릭터·위치 포함)로 바로 연속 생성해요. 장 사이 쉬는 간격은 연속 생성 설정을 따라요."
+        if gen.refCount > 0, let r = rec {
+            if let e = gen.runEstimate(total: repeatN, pinnedComp: r.comp) {
+                t += "\n정밀 참조 \(gen.refCount)개가 켜져 있어 1장에 약 \(e.per) Anlas가 들어요. 예상보다 많이 줄면 멈춰요."
+            } else {
+                t += "\n이 크기는 1장에 140 Anlas가 넘어서 생성할 수 없어요."
+            }
+        } else {
+            t += " Anlas가 줄면 멈춰요."
+        }
+        return t
+    }
+
     /// 지금 사진의 구성 그대로 N장 연속 생성 (상세 화면은 그대로 두고 맨 위 한 줄로 진행 표시)
     private func startRepeat() {
         guard let r = rec else { return }
-        let n = min(max(Int(repeatText.trimmingCharacters(in: .whitespaces)) ?? repeatCount, 1), 500)
+        let n = repeatN
         repeatCount = n
-        gen.startPinned(r.comp, count: n)
+        gen.startPinned(r.comp, count: n, acceptRefs: gen.refCount > 0)
     }
 
     private func neighbor(of id: String) -> String? {
