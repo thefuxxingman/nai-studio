@@ -234,9 +234,10 @@ extension Generator {
         guard let src = try? Data(contentsOf: gallery.imageURL(r.id)) else { throw AppError("원본 이미지를 읽지 못했어요") }
         let before = anlas
         busy = true
+        busyLabel = label
         startedAt = Date()
         let bg = UIApplication.shared.beginBackgroundTask(withName: "nai-tool", expirationHandler: nil)
-        defer { UIApplication.shared.endBackgroundTask(bg) }
+        defer { UIApplication.shared.endBackgroundTask(bg); busyLabel = nil }
         let png: Data
         do {
             png = try await work(token, src)

@@ -107,7 +107,7 @@ struct LiveCard: View {
 
     private var liveStatus: String {
         if gen.running {
-            var s = "연속 \(gen.loopCount)/\(store.lib.settings.total)"
+            var s = "연속 \(gen.loopCount)/\(gen.runTotal)"
             if let n = gen.nextAt, !gen.busy { s += " · 다음까지 \(max(0, Int(n.timeIntervalSinceNow.rounded(.up))))초" }
             return s
         }

@@ -903,8 +903,13 @@ struct AccountStrip: View {
                     Text("V5 \(u.total)%")
                         .font(.caption.bold().monospacedDigit())
                         .foregroundStyle(color)
-                    ProgressView(value: Double(min(max(u.percent, 0), 100)), total: 100)
-                        .tint(color)
+                    if GenIslandState.shared.visible {
+                        // 생성 중 한 줄 표시가 가운데에 뜨니 막대는 잠시 숨긴다
+                        Spacer()
+                    } else {
+                        ProgressView(value: Double(min(max(u.percent, 0), 100)), total: 100)
+                            .tint(color)
+                    }
                 } else {
                     Text(store.token.isEmpty ? "설정에서 토큰을 넣어 주세요" : "V5 할당량 받는 중…")
                         .font(.caption)

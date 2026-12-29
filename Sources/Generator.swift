@@ -21,6 +21,13 @@ final class Generator {
     var message: String?
     var lastID: String?
     var startedAt: Date?
+    /// 지금 하는 일 이름 (한 줄 표시용: '1장 생성', '업스케일 4×' …). 연속 생성 중엔 nil
+    var busyLabel: String?
+    /// '이 프롬프트로 N장': 이 구성을 그대로 반복 (랜덤 안 굴림)
+    private(set) var pinned: Composition?
+    private(set) var pinnedTotal: Int?
+    /// 고정 반복 전의 다음 조합 (끝나면 되돌린다)
+    @ObservationIgnored private var beforePinned: Composition?
     @ObservationIgnored private var batchDone = false
     @ObservationIgnored private var fp = 0
 
@@ -47,6 +54,7 @@ final class Generator {
     /// 다음에 보낼 프롬프트. 구성이 바뀌었으면 새로 굴린다
     @discardableResult
     func composition() -> Composition {
+        if let p = pinned { current = p; return p }
         if let c = current, fp == fingerprint() { return c }
         let c = rollNow()
         current = c
@@ -111,15 +119,18 @@ final class Generator {
         if batchCount >= perBatch {
             batchCount = 0
             batchDone = true
-            advanceCycles()
+            if pinned == nil { advanceCycles() }
             current = nil
         }
     }
 
+    /// 이번 연속 생성의 총 장 수 ('이 프롬프트로 N장'이면 N)
+    var runTotal: Int { pinnedTotal ?? settings.total }
+
     var statusText: String {
         var s = settings.mode == "repeat" ? "\(perBatch)장마다 \(batchCount)/\(perBatch)" : "매 장 새로"
         if running {
-            s += " · \(loopCount)/\(settings.total)"
+            s += " · \(loopCount)/\(runTotal)"
             if busy { s += " · 생성 중" } else if let n = nextAt { s += " · \(max(0, Int(n.timeIntervalSinceNow.rounded(.up))))초" }
         } else if busy {
             s += " · 생성 중…"
@@ -194,6 +205,8 @@ final class Generator {
     func single() async {
         guard !busy, !running else { return }
         let before = anlas
+        busyLabel = "1장 생성"
+        defer { busyLabel = nil }
         do {
             try await generateOne(allowRefs: true)
             message = "생성 완료"
@@ -202,6 +215,21 @@ final class Generator {
         }
         await refreshAccount()
         if let b = before, let a = anlas, a < b, message == "생성 완료" { message = "생성 완료 · Anlas \(b - a) 사용" }
+    }
+
+    /// 이 구성(갤러리 사진의 프롬프트) 그대로 N장 연속 생성
+    func startPinned(_ c: Composition, count: Int) {
+        guard !running, !busy else { message = "다른 생성이 끝난 뒤에 해 주세요"; return }
+        if refCount > 0 {
+            message = "정밀 참조를 켜 두면 연속 생성은 못 해요 — 참조를 끄고 해 주세요"
+            return
+        }
+        beforePinned = current
+        var p = c
+        p.labels.removeAll { $0 == "인페인트" || $0.hasPrefix("도구: ") || $0.hasPrefix("정밀 참조") }
+        pinned = p
+        pinnedTotal = max(1, count)
+        Task { await loop() }
     }
 
     func start() {
@@ -232,9 +260,10 @@ final class Generator {
         NAIClient.makeInfill(&body, model: s.model, image: image, mask: mask, strength: s.inpaintStrength, seed: seed)
         let before = anlas
         busy = true
+        busyLabel = "인페인트"
         startedAt = Date()
         let bg = UIApplication.shared.beginBackgroundTask(withName: "nai-inpaint", expirationHandler: nil)
-        defer { UIApplication.shared.endBackgroundTask(bg) }
+        defer { UIApplication.shared.endBackgroundTask(bg); busyLabel = nil }
         let png: Data
         do {
             png = try await NAIClient.generate(body: body, token: token)
@@ -287,7 +316,7 @@ final class Generator {
         } else {
             text = "준비 중"
         }
-        return (loopCount, settings.total, text)
+        return (loopCount, runTotal, text)
     }
 
     private func rnd(_ a: Double, _ b: Double) -> Double { Double.random(in: min(a, b)...max(a, b)) }
@@ -314,7 +343,7 @@ final class Generator {
         var anlas0: Int? = anlas
 
         while !stopRequested {
-            if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
+            if loopCount >= runTotal { why = "\(runTotal)장 다 만듦"; break }
             await waitActive()
             batchDone = false
             do {
@@ -343,7 +372,7 @@ final class Generator {
                 }
             }
             if opusEmpty { why = "Opus V5 할당량이 바닥났어요"; break }
-            if loopCount >= settings.total { why = "상한 \(settings.total)장 도달"; break }
+            if loopCount >= runTotal { why = "\(runTotal)장 다 만듦"; break }
             var wait = rnd(settings.delayMin, settings.delayMax)
             if sinceBreak >= nextBreak {
                 wait += rnd(settings.breakMin, settings.breakMax)
@@ -357,6 +386,12 @@ final class Generator {
         BackgroundRun.shared.finish(success: true)
         running = false
         nextAt = nil
+        if pinned != nil {
+            pinned = nil
+            pinnedTotal = nil
+            current = beforePinned
+            beforePinned = nil
+        }
         UIApplication.shared.isIdleTimerDisabled = false
         message = "연속 생성 종료: \(why) (\(loopCount)장)"
         if wasBG { BackgroundRun.notify("연속 생성 끝", "\(why) (\(loopCount)장)") }

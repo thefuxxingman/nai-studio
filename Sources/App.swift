@@ -61,6 +61,10 @@ struct RootView: View {
             if p == .active { Keyboard.installTapToDismiss() }
         }
         .onAppear { Keyboard.installTapToDismiss() }
+        // 생성 중에는 맨 위에 한 줄 표시 (몇 장째·걸린 시간). 상세 화면·시트 위에서도 보인다
+        .onChange(of: gen.running || gen.busy, initial: true) { _, on in
+            GenIslandWindow.shared.set(on, gen: gen, store: store)
+        }
         .task { await tagDB.load() }
         .task(id: phase) {
             // 화면에 떠 있는 동안 2분마다 Opus 잔량·Anlas 갱신

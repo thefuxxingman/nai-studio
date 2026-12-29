@@ -136,7 +136,7 @@ struct GalleryView: View {
 
     /// 맨 위 저장 공간 칸 (장 수·용량, 보관 한도, 앱 안 이미지 지우기)
     private var storageSection: some View {
-        @Bindable var store = store
+        @Bindable var bstore = store
         let savedCount = gallery.items.filter { $0.saved && !$0.fav }.count
         let nofavCount = gallery.items.filter { !$0.fav }.count
         let savedAllCount = gallery.items.filter(\.saved).count
@@ -147,20 +147,41 @@ struct GalleryView: View {
                 HStack {
                     Text("보관 한도")
                     Spacer()
-                    Picker("보관 한도", selection: $store.lib.settings.keep) {
-                        ForEach(keepOptions, id: \.self) { n in
-                            Text(n <= 0 ? "한도 없음" : "\(n)장").tag(n)
+                    TextField("한도 없음", value: Binding(
+                        get: { store.lib.settings.keep > 0 ? store.lib.settings.keep : nil },
+                        set: { v in
+                            let n = v ?? 0
+                            store.lib.settings.keep = n <= 0 ? 0 : max(20, min(n, 100_000))
+                        }
+                    ), format: .number.grouping(.never))
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .frame(width: 90)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                    Text("장").foregroundStyle(.secondary)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach([100, 200, 300, 500, 1000, 2000, 0], id: \.self) { n in
+                            Button {
+                                store.lib.settings.keep = n
+                            } label: {
+                                Chip(text: n == 0 ? "한도 없음" : "\(n)", on: store.lib.settings.keep == n)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .pickerStyle(.menu)
                 }
                 Text(store.lib.settings.keep <= 0
-                     ? "앱이 알아서 지우지 않아요"
-                     : "새로 생성할 때 한도를 넘으면 ★ 아닌 것 중 오래된 것부터 앱에서 지워요")
+                     ? "앱이 알아서 지우지 않아요 (칸을 비우면 한도 없음)"
+                     : "새로 생성할 때 한도를 넘으면 ★ 아닌 것 중 오래된 것부터 앱에서 지워요 (20장 이상)")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("사진 앱에 저장하면 앱에서는 지우기", isOn: $store.lib.settings.autoDelete)
+                Toggle("사진 앱에 저장하면 앱에서는 지우기", isOn: $bstore.lib.settings.autoDelete)
                 if store.lib.settings.autoDelete {
-                    Toggle("★도 지우기", isOn: $store.lib.settings.autoDeleteFav)
+                    Toggle("★도 지우기", isOn: $bstore.lib.settings.autoDeleteFav)
                         .padding(.leading, 16)
                     Text(store.lib.settings.autoDeleteFav
                          ? "★도 저장하면 앱에서 지워요. 사진 앱에는 하트(즐겨찾기)로 남아요"
@@ -423,14 +444,6 @@ struct GalleryView: View {
             .id(r.id)
     }
 
-    /// 보관 한도 고르기 (0 = 한도 없음). 예전에 10장 단위로 맞춘 값도 그대로 보이게
-    private var keepOptions: [Int] {
-        var o = [100, 200, 300, 500, 1000, 2000, 3000]
-        let cur = store.lib.settings.keep
-        if cur > 0 && !o.contains(cur) { o.append(cur); o.sort() }
-        return o + [0]
-    }
-
     private var cleanTitle: String {
         switch clean {
         case .saved: return "사진 앱에 저장한 이미지 \(gallery.items.filter { $0.saved && !$0.fav }.count)장(★ 제외)을 앱에서 지울까요?"
@@ -501,6 +514,10 @@ struct ImageViewer: View {
     @State private var saving = false
     @State private var inpaintSrc: InpaintSource?
     @State private var toolTab: ImageToolsSheet.Tab?
+    /// '이 프롬프트로 N장 출력'
+    @State private var askRepeat = false
+    @State private var repeatText = ""
+    @AppStorage("repeatCount") private var repeatCount = 10
     /// 도구로 새로 만든 사진 (새 id, 원본 id) — 필터로 보던 목록에서도 원본 바로 뒤에 보이게
     @State private var made: [(String, String)] = []
     @State private var importing: ImportedPrompt?
@@ -592,7 +609,16 @@ struct ImageViewer: View {
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { importPrompt() } label: { Label("이 프롬프트 가져오기", systemImage: "text.badge.plus") }
+                    Menu {
+                        Button {
+                            repeatText = "\(repeatCount)"
+                            askRepeat = true
+                        } label: { Label("이 프롬프트로 N장 출력", systemImage: "repeat") }
+                        .disabled(gen.running || gen.busy)
+                        Button { importPrompt() } label: { Label("이 프롬프트 가져오기", systemImage: "text.badge.plus") }
+                    } label: {
+                        Image(systemName: "text.badge.plus")
+                    }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button { gallery.toggleFav(current) } label: {
@@ -632,6 +658,14 @@ struct ImageViewer: View {
                 }
             }
             .sheet(item: $importing) { p in ImportSheet(prompt: p) { dismiss() } }
+            .alert("이 프롬프트로 몇 장 만들까요?", isPresented: $askRepeat) {
+                TextField("장 수", text: $repeatText)
+                    .keyboardType(.numberPad)
+                Button("출력") { startRepeat() }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("이 사진의 프롬프트(캐릭터·위치 포함)로 바로 연속 생성해요. 장 사이 쉬는 간격은 연속 생성 설정을 따르고, Anlas가 줄면 멈춰요")
+            }
             .confirmationDialog("이 이미지를 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("지우기", role: .destructive) { deleteCurrent() }
             }
@@ -742,6 +776,14 @@ struct ImageViewer: View {
             }
             saving = false
         }
+    }
+
+    /// 지금 사진의 구성 그대로 N장 연속 생성 (상세 화면은 그대로 두고 맨 위 한 줄로 진행 표시)
+    private func startRepeat() {
+        guard let r = rec else { return }
+        let n = min(max(Int(repeatText.trimmingCharacters(in: .whitespaces)) ?? repeatCount, 1), 500)
+        repeatCount = n
+        gen.startPinned(r.comp, count: n)
     }
 
     private func neighbor(of id: String) -> String? {
