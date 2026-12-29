@@ -194,6 +194,8 @@ struct PoolEntry: Codable, Hashable, Identifiable {
     var on: Bool = true
     /// 이 캐릭터를 넣을 칸의 성별 (girl / boy / other). 성별이 같은 칸에만 들어간다
     var gender: String = "girl"
+    /// 🎯 집중 표시: 집중 모드를 켜면 이 캐릭터들 위주로 뽑는다 (켜기/끄기와 따로 기억)
+    var focus: Bool = false
 }
 
 extension PoolEntry {
@@ -204,6 +206,7 @@ extension PoolEntry {
         extra = c.v(.extra, "")
         on = c.v(.on, true)
         gender = c.v(.gender, "girl")
+        focus = c.v(.focus, false)
     }
 }
 
@@ -215,6 +218,10 @@ struct RandomPresets: Codable, Hashable {
     var swap = true
     var pool: [PoolEntry] = []
     var poolDraw: PickMode = .random
+    /// 🎯 집중 모드: 켜면 🎯 표시한 캐릭터 위주로 (켜 둔 나머지 선택은 그대로 남는다)
+    var focusOn = false
+    /// 집중 캐릭터를 뽑을 비율 (1 = 집중 캐릭터만)
+    var focusShare = 1.0
 
     init() {}
 
@@ -225,6 +232,8 @@ struct RandomPresets: Codable, Hashable {
         swap = c.v(.swap, true)
         pool = c.v(.pool, [])
         poolDraw = c.v(.poolDraw, PickMode.random)
+        focusOn = c.v(.focusOn, false)
+        focusShare = c.v(.focusShare, 1.0)
     }
 }
 
@@ -233,6 +242,8 @@ struct CharacterTag: Codable, Identifiable, Hashable {
     var name: String
     var tag: String
     var extra: String = ""
+    /// 작품 (직접 적은 것). 없으면 태그 사전으로 알아낸다
+    var work: String?
 }
 
 struct Slot: Codable, Identifiable, Hashable {

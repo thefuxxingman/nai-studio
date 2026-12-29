@@ -204,6 +204,8 @@ struct PoolAddView: View {
     @State private var direct: [DictTag] = []
     @State private var copyright: String?
     @State private var chars: [DictTag] = []
+    /// 내 캐릭터를 작품별로 묶기용
+    @State private var workIx: WorkIndex?
 
     private var count: Int { picked.count + pickedDict.count }
 
@@ -243,7 +245,10 @@ struct PoolAddView: View {
                 Button("\(count)명 넣기") { add() }.disabled(count == 0)
             }
         }
-        .task { await db.load() }
+        .task {
+            await db.load()
+            workIx = await db.workIndex()
+        }
     }
 
     private func inPool(_ id: String) -> Bool { store.lib.rp.pool.contains { $0.char == id } }
@@ -285,21 +290,38 @@ struct PoolAddView: View {
                     else { for c in list where !picked.contains(c.id) { picked.append(c.id) } }
                 }
             }
-            ForEach(list) { c in
-                Button { toggle(c.id) } label: {
-                    HStack {
-                        check(picked.contains(c.id))
-                        VStack(alignment: .leading) {
-                            Text(c.name.isEmpty ? c.tag : c.name).foregroundStyle(Color.primary)
-                            if !c.name.isEmpty { Text(c.tag).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                        }
-                        Spacer()
-                        if inPool(c.id) { Text("풀에 있음").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-            }
         } header: {
             Text("내 캐릭터")
+        }
+        ForEach(WorkGroups.group(list) { WorkGroups.name($0, workIx) }) { g in
+            Section {
+                ForEach(g.items) { c in
+                    Button { toggle(c.id) } label: {
+                        HStack {
+                            check(picked.contains(c.id))
+                            VStack(alignment: .leading) {
+                                Text(c.name.isEmpty ? c.tag : c.name).foregroundStyle(Color.primary)
+                                if !c.name.isEmpty { Text(c.tag).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            }
+                            Spacer()
+                            if inPool(c.id) { Text("풀에 있음").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+            } header: {
+                let all = g.items.allSatisfy { picked.contains($0.id) }
+                HStack {
+                    Text("\(g.name) · \(g.items.count)")
+                    Spacer()
+                    Button(all ? "해제" : "모두 고르기") {
+                        if all { picked.removeAll { id in g.items.contains { $0.id == id } } }
+                        else { for c in g.items where !picked.contains(c.id) { picked.append(c.id) } }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                }
+                .textCase(nil)
+            }
         }
     }
 

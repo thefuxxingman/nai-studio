@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// 칩을 줄바꿈하며 늘어놓는 레이아웃
 struct FlowLayout: Layout {
@@ -164,6 +165,14 @@ final class KeyboardTapper: NSObject, UIGestureRecognizerDelegate {
         while let x = v {
             if x is UITextField || x is UITextView { return false }
             if x.accessibilityIdentifier == SuggestPanelID.id { return false }
+            // 사진 고르기·파일·공유처럼 iOS가 앱 안에 띄우는 화면(다른 프로세스)은 건드리지 않는다.
+            // 여기서 키보드를 내려 버리면 그 화면의 검색창이 눌리자마자 닫혀 검색이 안 된다
+            let name = NSStringFromClass(type(of: x))
+            if name.contains("Remote") || name.contains("SizeTracking") { return false }
+            if let vc = x.next as? UIViewController,
+               vc is PHPickerViewController || vc is UIDocumentPickerViewController || vc is UIActivityViewController {
+                return false
+            }
             v = x.superview
         }
         return true

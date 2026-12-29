@@ -371,13 +371,18 @@ enum PromptBuilder {
         }
         labels.append("🎲 프리셋: \(p.name)")
         var rc = p.recipe
-        let pool: [(PoolEntry, CharacterTag)] = lib.rp.pool.filter(\.on).compactMap { e in
+        let all: [(PoolEntry, CharacterTag)] = lib.rp.pool.compactMap { e in
             lib.chars.first { $0.id == e.char }.map { (e, $0) }
         }
-        guard lib.rp.swap, !pool.isEmpty else { return (p, rc) }
-        let start = cycle["pool"] ?? 0
-        var orders: [String: [Int]] = [:]
-        var taken: Set<Int> = []
+        let onPool = all.filter { $0.0.on }
+        // 🎯 집중 모드: 비율만큼은 🎯 캐릭터에서만 뽑는다 (켜기/끄기 선택은 그대로 둔 채)
+        let focused = all.filter { $0.0.focus }
+        let useFocus = lib.rp.focusOn && !focused.isEmpty && Double.random(in: 0..<1) < lib.rp.focusShare
+        let cycleKey = useFocus ? "poolFocus" : "pool"
+        guard lib.rp.swap, !(useFocus ? focused : onPool).isEmpty else { return (p, rc) }
+        let start = cycle[cycleKey] ?? 0
+        var orders: [String: [(PoolEntry, CharacterTag)]] = [:]
+        var taken: Set<String> = []
         var k = 0
         for i in rc.slots.indices {
             let s = rc.slots[i]
@@ -385,20 +390,22 @@ enum PromptBuilder {
             let g = slotGender(s)
             let key = g.isEmpty ? "*" : g
             if orders[key] == nil {
-                var idx = pool.indices.filter { g.isEmpty || pool[$0].0.gender == g }
+                var list = (useFocus ? focused : onPool).filter { g.isEmpty || $0.0.gender == g }
+                // 🎯 캐릭터 중에 이 칸 성별이 없으면 켜 둔 전체에서
+                if list.isEmpty && useFocus { list = onPool.filter { g.isEmpty || $0.0.gender == g } }
                 if lib.rp.poolDraw == .cycle {
-                    if !idx.isEmpty {
-                        let st = start % idx.count
-                        idx = Array(idx[st...]) + Array(idx[..<st])
+                    if !list.isEmpty {
+                        let st = start % list.count
+                        list = Array(list[st...]) + Array(list[..<st])
                     }
                 } else {
-                    idx.shuffle()
+                    list.shuffle()
                 }
-                orders[key] = idx
+                orders[key] = list
             }
-            let idx = orders[key] ?? []
-            guard let pick = idx.first(where: { !taken.contains($0) }) ?? idx.first else { continue }
-            let (e, c) = pool[pick]
+            let list = orders[key] ?? []
+            guard let pick = list.first(where: { !taken.contains($0.0.id) }) ?? list.first else { continue }
+            let (e, c) = pick
             let insert = [c.tag, c.extra, e.extra].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: ", ")
             if s.raw {
                 let orig = i < p.swap.count ? p.swap[i] : ""
@@ -419,11 +426,11 @@ enum PromptBuilder {
                 let ex = e.extra.trimmingCharacters(in: .whitespaces)
                 if !ex.isEmpty { rc.slots[i].extra = ex + (s.extra.isEmpty ? "" : ", " + s.extra) }
             }
-            taken.insert(pick)
+            taken.insert(e.id)
             k += 1
             labels.append("🎲 캐릭터 \(i + 1): \(c.name.isEmpty ? c.tag : c.name)")
         }
-        if lib.rp.poolDraw == .cycle && k > 0 { used.append("pool") }
+        if lib.rp.poolDraw == .cycle && k > 0 { used.append(cycleKey) }
         return (p, rc)
     }
 

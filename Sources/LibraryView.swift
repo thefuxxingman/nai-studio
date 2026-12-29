@@ -6,7 +6,11 @@ struct LibraryView: View {
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
+    @Environment(Gallery.self) private var gallery
     @State private var presetName = ""
+    /// 이름 바꾸는 중인 프리셋
+    @State private var renameID: String?
+    @State private var renameText = ""
     @State private var importing = false
     @State private var importMode: ImportMode = .png
     @State private var exportURL: URL?
@@ -52,7 +56,16 @@ struct LibraryView: View {
                                 if p.inRandom { Text("🎲").font(.caption) }
                             }
                         }
+                        .contextMenu {
+                            Button { startRename(p) } label: { Label("이름 바꾸기", systemImage: "pencil") }
+                            Button { editPreset = p.id } label: { Label("프롬프트 수정", systemImage: "square.and.pencil") }
+                            Button { overwritePreset = p } label: { Label("지금 장면으로 덮어쓰기", systemImage: "arrow.down.doc") }
+                            Button {
+                                if let i = store.lib.presets.firstIndex(where: { $0.id == p.id }) { store.lib.presets[i].inRandom.toggle() }
+                            } label: { Label(p.inRandom ? "랜덤에서 빼기" : "랜덤에 넣기", systemImage: "dice") }
+                        }
                         .swipeActions(edge: .leading) {
+                            Button("이름") { startRename(p) }.tint(.indigo)
                             Button("수정") { editPreset = p.id }.tint(.blue)
                             Button("덮어쓰기") { overwritePreset = p }.tint(.orange)
                             Button(p.inRandom ? "랜덤 빼기" : "랜덤 넣기") {
@@ -97,6 +110,13 @@ struct LibraryView: View {
             }
             .navigationTitle("목록")
             .navigationDestination(item: $editPreset) { id in PresetEditor(presetID: id) }
+            .alert("프리셋 이름 바꾸기", isPresented: Binding(get: { renameID != nil }, set: { if !$0 { renameID = nil } })) {
+                TextField("이름", text: $renameText)
+                Button("바꾸기") { doRename() }
+                Button("취소", role: .cancel) { renameID = nil }
+            } message: {
+                Text("이 프리셋으로 만든 갤러리 사진의 프리셋 이름도 같이 바뀌어요")
+            }
             .keyboardDone()
             .navigationBarTitleDisplayMode(.inline)
             .onAppear { exportURL = store.exportFile() }
@@ -131,6 +151,23 @@ struct LibraryView: View {
         }
     }
 
+    private func startRename(_ p: Preset) {
+        renameText = p.name
+        renameID = p.id
+    }
+
+    /// 이름을 바꾸고, 그 프리셋으로 만든 갤러리 사진의 프리셋 이름도 같이 바꾼다
+    private func doRename() {
+        guard let id = renameID, let i = store.lib.presets.firstIndex(where: { $0.id == id }) else { renameID = nil; return }
+        let old = store.lib.presets[i].name
+        let new = renameText.trimmingCharacters(in: .whitespaces)
+        renameID = nil
+        guard !new.isEmpty, new != old else { return }
+        store.lib.presets[i].name = new
+        let n = gallery.renamePreset(id: id, from: old, to: new)
+        gen.message = n > 0 ? "이름을 바꾸고 사진 \(n)장의 프리셋 이름도 바꿨어요" : "이름을 '\(new)'(으)로 바꿨어요"
+    }
+
     private func importScript(_ d: Data) {
         do {
             var lib = store.lib
@@ -156,26 +193,34 @@ struct LibraryView: View {
 
 struct CharactersView: View {
     @Environment(Store.self) private var store
+    @Environment(TagDB.self) private var db
     @State private var q = ""
+    @State private var workIx: WorkIndex?
 
     var body: some View {
         let low = q.lowercased()
+        let visible = store.lib.chars.filter { low.isEmpty || $0.name.lowercased().contains(low) || $0.tag.lowercased().contains(low) || ($0.work ?? "").lowercased().contains(low) }
         List {
-            ForEach(store.lib.chars.filter { low.isEmpty || $0.name.lowercased().contains(low) || $0.tag.lowercased().contains(low) }) { c in
-                NavigationLink { CharEditor(charID: c.id) } label: {
-                    VStack(alignment: .leading) {
-                        Text(c.name.isEmpty ? c.tag : c.name)
-                        if !c.name.isEmpty { Text(c.tag).font(.caption).foregroundStyle(.secondary) }
+            ForEach(WorkGroups.group(visible) { WorkGroups.name($0, workIx) }) { g in
+                Section {
+                    ForEach(g.items) { c in
+                        NavigationLink { CharEditor(charID: c.id) } label: {
+                            VStack(alignment: .leading) {
+                                Text(c.name.isEmpty ? c.tag : c.name)
+                                if !c.name.isEmpty { Text(c.tag).font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
                     }
+                    .onDelete { idx in
+                        let ids = Set(idx.map { g.items[$0].id })
+                        store.lib.chars.removeAll { ids.contains($0.id) }
+                    }
+                } header: {
+                    Text("\(g.name) · \(g.items.count)").textCase(nil)
                 }
             }
-            .onDelete { idx in
-                let visible = store.lib.chars.filter { low.isEmpty || $0.name.lowercased().contains(low) || $0.tag.lowercased().contains(low) }
-                let ids = Set(idx.map { visible[$0].id })
-                store.lib.chars.removeAll { ids.contains($0.id) }
-            }
         }
-        .searchable(text: $q, prompt: "이름이나 태그")
+        .searchable(text: $q, prompt: "이름·태그·작품")
         .navigationTitle("캐릭터")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -185,12 +230,16 @@ struct CharactersView: View {
                 } label: { Image(systemName: "plus") }
             }
         }
+        .task { workIx = await db.workIndex() }
     }
 }
 
 struct CharEditor: View {
     @Environment(Store.self) private var store
+    @Environment(TagDB.self) private var db
     let charID: String
+    /// 태그 사전으로 찾은 작품 (비워 둘 때 쓰는 값)
+    @State private var autoWork: String?
 
     private func b(_ kp: WritableKeyPath<CharacterTag, String>) -> Binding<String> {
         Binding(
@@ -210,9 +259,24 @@ struct CharEditor: View {
             Section {
                 TextField("선택", text: b(\.extra), axis: .vertical).lineLimit(1...6)
             } header: { Text("항상 같이 붙일 태그") } footer: { Text("기본 의상을 확실히 잡고 싶을 때 등") }
+            Section {
+                TextField(autoWork.map { "자동: \($0)" } ?? "예: 원신", text: Binding(
+                    get: { store.lib.chars.first { $0.id == charID }?.work ?? "" },
+                    set: { v in
+                        if let i = store.lib.chars.firstIndex(where: { $0.id == charID }) {
+                            let t = v.trimmingCharacters(in: .whitespaces)
+                            store.lib.chars[i].work = t.isEmpty ? nil : v
+                        }
+                    }
+                ))
+            } header: { Text("작품") } footer: { Text("캐릭터 목록과 랜덤 프리셋 풀에서 이 이름으로 묶여요. 비워 두면 태그 사전으로 알아서 찾아요") }
         }
         .navigationTitle("캐릭터")
         .keyboardDone()
+        .task(id: store.lib.chars.first { $0.id == charID }?.tag ?? "") {
+            let tag = store.lib.chars.first { $0.id == charID }?.tag ?? ""
+            autoWork = await db.workIndex()?.work(tag)
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
 }

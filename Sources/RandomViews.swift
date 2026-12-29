@@ -660,6 +660,107 @@ struct RandomPresetsView: View {
     @State private var working: String?
     @State private var confirmPos = false
     @State private var editing: String?
+    /// 작품별로 묶기용 (태그 사전에서 만든 색인)
+    @State private var workIx: WorkIndex?
+
+    /// 풀을 작품별로 (가나다순, 기타는 맨 끝)
+    private var poolGroups: [WorkGroup<PoolEntry>] {
+        WorkGroups.group(store.lib.rp.pool) { e in
+            store.lib.chars.first { $0.id == e.char }.map { WorkGroups.name($0, workIx) } ?? WorkGroups.other
+        }
+    }
+
+    /// 풀 맨 위: 켠 수, 전체 선택·해제, 🎯 집중 모드
+    @ViewBuilder
+    private var poolControls: some View {
+        let pool = store.lib.rp.pool
+        let onN = pool.filter(\.on).count
+        let focusN = pool.filter(\.focus).count
+        Section {
+            HStack {
+                Text("켠 캐릭터 \(onN) / \(pool.count)명")
+                Spacer()
+                Button("전체 선택") { for i in store.lib.rp.pool.indices { store.lib.rp.pool[i].on = true } }
+                    .disabled(onN == pool.count)
+                Button("전체 해제") { for i in store.lib.rp.pool.indices { store.lib.rp.pool[i].on = false } }
+                    .disabled(onN == 0)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Toggle(isOn: Binding(get: { store.lib.rp.focusOn && focusN > 0 }, set: { store.lib.rp.focusOn = $0 })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("🎯 집중해서 돌리기")
+                    Text(focusN == 0 ? "아래 캐릭터 줄의 🎯를 눌러 고르세요" : "🎯 \(focusN)명: " + focusNames.joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            .disabled(focusN == 0)
+            if store.lib.rp.focusOn && focusN > 0 {
+                Picker("집중 비율", selection: Binding(get: { store.lib.rp.focusShare }, set: { store.lib.rp.focusShare = $0 })) {
+                    Text("🎯만").tag(1.0)
+                    Text("80%").tag(0.8)
+                    Text("60%").tag(0.6)
+                    Text("50%").tag(0.5)
+                }
+                .pickerStyle(.segmented)
+            }
+            if focusN > 0 {
+                Button("🎯 표시 모두 지우기", role: .destructive) {
+                    for i in store.lib.rp.pool.indices { store.lib.rp.pool[i].focus = false }
+                    store.lib.rp.focusOn = false
+                }
+                .font(.callout)
+            }
+        } header: {
+            Text("캐릭터 풀")
+        } footer: {
+            Text("켜기/끄기는 평소에 돌릴 후보예요. 몇 명만 잠깐 집중하고 싶으면 🎯로 고르고 집중을 켜세요 — 켜 둔 선택은 그대로 남아서, 집중을 끄면 원래대로 돌아가요. 비율을 낮추면 나머지는 켜 둔 전체에서 섞여 나와요. 🎯 캐릭터 중에 그 칸 성별(♂ 등)이 없으면 그 칸은 켜 둔 전체에서 뽑아요")
+        }
+    }
+
+    private var focusNames: [String] {
+        store.lib.rp.pool.filter(\.focus).compactMap { e in
+            store.lib.chars.first { $0.id == e.char }.map { $0.name.isEmpty ? $0.tag : $0.name }
+        }
+    }
+
+    /// 풀 한 줄: 성별 · 이름 · 🎯 · 켜기 + 같이 넣을 태그
+    private func poolRow(_ e: PoolEntry) -> some View {
+        let c = store.lib.chars.first { $0.id == e.char }
+        let dim = store.lib.rp.focusOn && store.lib.rp.pool.contains(where: \.focus) && !e.focus
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button {
+                    let order = ["girl", "boy", "other"]
+                    let cur = order.firstIndex(of: e.gender) ?? 0
+                    if let pi = store.lib.rp.pool.firstIndex(where: { $0.id == e.id }) {
+                        store.lib.rp.pool[pi].gender = order[(cur + 1) % order.count]
+                    }
+                } label: {
+                    GenderMark(gender: e.gender)
+                }
+                .buttonStyle(.borderless)
+                Text(c.map { $0.name.isEmpty ? $0.tag : $0.name } ?? "(지운 캐릭터)")
+                Spacer()
+                Button {
+                    if let pi = store.lib.rp.pool.firstIndex(where: { $0.id == e.id }) { store.lib.rp.pool[pi].focus.toggle() }
+                } label: {
+                    Image(systemName: e.focus ? "scope" : "circle.dashed")
+                        .font(.system(size: 17, weight: e.focus ? .bold : .regular))
+                        .foregroundStyle(e.focus ? Color.orange : Color.secondary.opacity(0.5))
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(e.focus ? "집중 빼기" : "집중")
+                Toggle("", isOn: poolBinding(e.id, \.on, true)).labelsHidden()
+            }
+            TextField("같이 넣을 태그 (예: cardigan)", text: poolBinding(e.id, \.extra, ""), axis: .vertical)
+                .font(.subheadline)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+        .opacity(dim ? 0.45 : 1)
+    }
 
     private func poolBinding<T>(_ id: String, _ kp: WritableKeyPath<PoolEntry, T>, _ fallback: T) -> Binding<T> {
         Binding(
@@ -775,42 +876,40 @@ struct RandomPresetsView: View {
                     Text("프리셋에서 이름이 있던 칸을 성별이 같은 풀 캐릭터로 바꿔요. 남캐 칸은 풀에 ♂ 캐릭터가 없으면 그대로예요. 프리셋 아래의 캐릭터 줄을 탭하면 칸마다 🎲 바꿈 / 📌 고정을 정할 수 있어요")
                 }
 
-                Section {
-                    ForEach(store.lib.rp.pool) { e in
-                        let c = store.lib.chars.first { $0.id == e.char }
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Button {
-                                    let order = ["girl", "boy", "other"]
-                                    let cur = order.firstIndex(of: e.gender) ?? 0
-                                    if let pi = store.lib.rp.pool.firstIndex(where: { $0.id == e.id }) {
-                                        store.lib.rp.pool[pi].gender = order[(cur + 1) % order.count]
-                                    }
-                                } label: {
-                                    GenderMark(gender: e.gender)
-                                }
-                                .buttonStyle(.borderless)
-                                Text(c.map { $0.name.isEmpty ? $0.tag : $0.name } ?? "(지운 캐릭터)")
-                                Spacer()
-                                Toggle("", isOn: poolBinding(e.id, \.on, true)).labelsHidden()
+                poolControls
+                ForEach(poolGroups) { group in
+                    Section {
+                        ForEach(group.items) { e in poolRow(e) }
+                            .onDelete { idx in
+                                let ids = Set(idx.map { group.items[$0].id })
+                                store.lib.rp.pool.removeAll { ids.contains($0.id) }
                             }
-                            TextField("같이 넣을 태그 (예: cardigan)", text: poolBinding(e.id, \.extra, ""), axis: .vertical)
-                                .font(.subheadline)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
+                    } header: {
+                        let onN = group.items.filter(\.on).count
+                        HStack {
+                            Text("\(group.name) · \(onN)/\(group.items.count)")
+                            Spacer()
+                            Button(onN == group.items.count ? "모두 끄기" : "모두 켜기") {
+                                let ids = Set(group.items.map(\.id))
+                                let to = onN != group.items.count
+                                for i in store.lib.rp.pool.indices where ids.contains(store.lib.rp.pool[i].id) { store.lib.rp.pool[i].on = to }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
                         }
+                        .textCase(nil)
                     }
-                    .onDelete { store.lib.rp.pool.remove(atOffsets: $0) }
+                }
+                Section {
                     NavigationLink { PoolAddView() } label: {
                         Label("풀에 캐릭터 추가", systemImage: "person.badge.plus").foregroundStyle(Theme.accent)
                     }
-                } header: {
-                    Text("캐릭터 풀")
                 } footer: {
                     Text("♀ 표시를 탭하면 성별이 바뀌어요 (♀ → ♂ → ⚥). 같은 캐릭터를 태그만 다르게 여러 번 넣어도 돼요 (예: 기본 / + cardigan)")
                 }
             }
             .navigationTitle("랜덤 프리셋")
+            .task { workIx = await db.workIndex() }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $editing) { id in PresetEditor(presetID: id) }
             .keyboardDone()
