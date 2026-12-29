@@ -5,6 +5,7 @@ struct LiveCard: View {
     @Environment(Generator.self) private var gen
     @Environment(Gallery.self) private var gallery
     @Environment(Store.self) private var store
+    @Environment(TagDB.self) private var tagDB
     var onInpaint: ((String) -> Void)? = nil
     @State private var img: UIImage?
     @State private var saving = false
@@ -95,7 +96,7 @@ struct LiveCard: View {
         Task {
             do {
                 // 여기서 저장할 때는 바로 지우지 않는다 (카드에서 이미지가 사라지지 않게). 정리는 갤러리 보관 개수대로
-                let n = try await gallery.saveToPhotos([id], autoDelete: false)
+                let n = try await gallery.saveToPhotos([id], autoDelete: false, lib: store.lib, db: tagDB.ready ? tagDB : nil)
                 gen.message = n > 0 ? "앨범에 저장했어요" : "저장할 이미지가 없어요"
             } catch {
                 gen.message = error.localizedDescription

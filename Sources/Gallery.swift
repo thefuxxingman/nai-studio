@@ -14,6 +14,10 @@ final class ImageBox {
     var id = ""
 }
 
+final class IDList {
+    var ids: [String] = []
+}
+
 @MainActor @Observable
 final class Gallery {
     private(set) var items: [ImageRecord] = []
@@ -26,6 +30,8 @@ final class Gallery {
     var flying: String?
     @ObservationIgnored let dir: URL
     @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
+    /// 사진 앱 프리셋 앨범 정리 기록
+    @ObservationIgnored private var photoIndex = PhotoIndex()
 
     init() {
         dir = Paths.root.appendingPathComponent("Gallery", isDirectory: true)
@@ -33,6 +39,13 @@ final class Gallery {
         if let d = try? Data(contentsOf: indexFile), let list = try? JSONDecoder().decode([ImageRecord].self, from: d) {
             items = list.filter { FileManager.default.fileExists(atPath: imageURL($0.id).path) }
         }
+        if let d = try? Data(contentsOf: photoIndexFile), let p = try? JSONDecoder().decode(PhotoIndex.self, from: d) { photoIndex = p }
+    }
+
+    private var photoIndexFile: URL { dir.appendingPathComponent("photos.json") }
+
+    private func savePhotoIndex() {
+        if let d = try? JSONEncoder().encode(photoIndex) { try? d.write(to: photoIndexFile, options: .atomic) }
     }
 
     private var indexFile: URL { dir.appendingPathComponent("index.json") }
@@ -124,30 +137,55 @@ final class Gallery {
         if !extra.isEmpty { delete(Set(extra.map(\.id))) }
     }
 
-    /// 사진 앱 'NAI Studio' 앨범에 원본 PNG 그대로 저장. 저장한 장 수를 돌려준다
-    func saveToPhotos(_ ids: [String], autoDelete: Bool) async throws -> Int {
+    /// 사진 앱 'NAI Studio' 앨범에 원본 PNG 그대로 저장하고, 프리셋 앨범(캐릭터끼리 붙여서)에도 넣는다. 저장한 장 수를 돌려준다
+    func saveToPhotos(_ ids: [String], autoDelete: Bool, lib: Library? = nil, db: TagDB? = nil) async throws -> Int {
         var status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         let full = status == .authorized
         if !(status == .authorized || status == .limited) {
             status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized else { throw AppError("사진 접근 권한이 없어요 — 설정 앱에서 허용해 주세요") }
         }
-        let recs = items.filter { ids.contains($0.id) }
-        let datas: [Data] = recs.compactMap { try? Data(contentsOf: imageURL($0.id)) }
+        var recs: [ImageRecord] = []
+        var datas: [Data] = []
+        var infos: [PhotoAlbums.Info] = []
+        for r in items where ids.contains(r.id) {
+            guard var d = try? Data(contentsOf: imageURL(r.id)) else { continue }
+            if let lib {
+                let info = PhotoAlbums.info(for: r, lib: lib, db: db)
+                d = PhotoAlbums.embed(info, in: d)
+                infos.append(info)
+            }
+            recs.append(r)
+            datas.append(d)
+        }
         guard !datas.isEmpty else { return 0 }
         var found: PHAssetCollection?
-        if full { found = try? await findOrCreateAlbum("NAI Studio") }
+        if full { found = try? await findOrCreateAlbum(PhotoAlbums.allTitle) }
         let album = found
+        let made = IDList()
+        let toSave = datas
         try await PHPhotoLibrary.shared().performChanges {
             var placeholders: [PHObjectPlaceholder] = []
-            for d in datas {
+            for d in toSave {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: d, options: nil)
-                if let p = req.placeholderForCreatedAsset { placeholders.append(p) }
+                if let p = req.placeholderForCreatedAsset {
+                    placeholders.append(p)
+                    made.ids.append(p.localIdentifier)
+                }
             }
             if let album, let cr = PHAssetCollectionChangeRequest(for: album) {
                 cr.addAssets(placeholders as NSArray)
             }
+        }
+        // 프리셋 앨범 (전체 접근일 때만). 실패해도 저장은 된 것
+        if full, infos.count == made.ids.count {
+            var idx = photoIndex
+            do {
+                try await PhotoAlbums.file(zip(made.ids, infos).map { (id: $0, info: $1) }, index: &idx)
+            } catch {}
+            photoIndex = idx
+            savePhotoIndex()
         }
         for r in recs {
             if let i = items.firstIndex(where: { $0.id == r.id }) { items[i].saved = true }
@@ -157,6 +195,35 @@ final class Gallery {
             delete(Set(recs.filter { !$0.fav }.map(\.id)))
         }
         return datas.count
+    }
+
+    /// 이미 사진 앱 'NAI Studio' 앨범에 있는 사진을 프리셋 앨범으로 나눈다. 나눈 장 수를 돌려준다
+    func organizePhotos(lib: Library, db: TagDB?, progress: @escaping (String) -> Void) async throws -> Int {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized else { throw AppError("사진 앱 접근을 '모든 사진'으로 허용해야 앨범을 나눌 수 있어요") }
+        let todo = PhotoAlbums.unsorted(index: photoIndex)
+        var batch: [(id: String, info: PhotoAlbums.Info)] = []
+        var done = 0
+        var idx = photoIndex
+        defer {
+            photoIndex = idx
+            savePhotoIndex()
+        }
+        for (k, a) in todo.enumerated() {
+            progress("사진 읽는 중 \(k + 1)/\(todo.count)")
+            guard let d = await PhotoAlbums.original(a), let info = PhotoAlbums.info(fromPNG: d, lib: lib, db: db) else { continue }
+            batch.append((id: a.localIdentifier, info: info))
+            if batch.count >= 40 {
+                try await PhotoAlbums.file(batch, index: &idx)
+                done += batch.count
+                batch = []
+                photoIndex = idx
+                savePhotoIndex()
+            }
+        }
+        try await PhotoAlbums.file(batch, index: &idx)
+        done += batch.count
+        return done
     }
 
     private func findOrCreateAlbum(_ title: String) async throws -> PHAssetCollection? {

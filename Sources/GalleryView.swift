@@ -4,6 +4,8 @@ struct GalleryView: View {
     @Environment(Gallery.self) private var gallery
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
+    @State private var organizing: String?
     @State private var selecting = false
     @State private var sel = Set<String>()
     @State private var saving = false
@@ -27,6 +29,20 @@ struct GalleryView: View {
             case .oldest: return "오래된순"
             case .byChar: return "캐릭터별"
             }
+        }
+    }
+
+    /// 사진 앱 'NAI Studio' 앨범에 이미 있는 사진을 프리셋 앨범으로
+    private func organize() {
+        organizing = "준비 중…"
+        Task {
+            do {
+                let n = try await gallery.organizePhotos(lib: store.lib, db: tagDB.ready ? tagDB : nil) { organizing = $0 }
+                gen.message = n > 0 ? "사진 \(n)장을 프리셋 앨범으로 나눴어요" : "새로 나눌 사진이 없어요"
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            organizing = nil
         }
     }
 
@@ -141,6 +157,16 @@ struct GalleryView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("이미지는 이 앱 안에 저장돼요 (아이폰 설정 › 일반 › 저장 공간에서 이 앱 용량으로 보여요). 지우면 그만큼 돌아와요.")
                                 .font(.caption).foregroundStyle(.secondary)
+                            Text("사진 앱에 저장하면 'NAI Studio' 앨범과 함께 'NAI Studio 프리셋' 폴더의 프리셋별 앨범에도 들어가요. 앨범 안에서는 같은 캐릭터끼리 붙어 있어요 (앨범 정렬이 '사용자 지정 순서'일 때)")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Button {
+                                organize()
+                            } label: {
+                                Label(organizing ?? "사진 앱에 이미 저장한 것도 프리셋별로 나누기", systemImage: "rectangle.stack.badge.plus")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(organizing != nil)
                             Toggle("앨범에 저장하면 앱에서는 지우기 (★ 제외)", isOn: $store.lib.settings.autoDelete)
                             Stepper("최대 \(store.lib.settings.keep)장 보관", value: $store.lib.settings.keep, in: 20...2000, step: 10)
                             HStack {
@@ -371,7 +397,7 @@ struct GalleryView: View {
         saving = true
         Task {
             do {
-                let n = try await gallery.saveToPhotos(ids, autoDelete: store.lib.settings.autoDelete)
+                let n = try await gallery.saveToPhotos(ids, autoDelete: store.lib.settings.autoDelete, lib: store.lib, db: tagDB)
                 gen.message = "\(n)장을 'NAI Studio' 앨범에 저장했어요"
                 sel.removeAll()
                 selecting = false
@@ -387,6 +413,7 @@ struct ImageViewer: View {
     @Environment(Gallery.self) private var gallery
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
     @Environment(\.dismiss) private var dismiss
     @State private var current: String
     @State private var showInfo = false
@@ -606,7 +633,7 @@ struct ImageViewer: View {
         saving = true
         Task {
             do {
-                let n = try await gallery.saveToPhotos([id], autoDelete: store.lib.settings.autoDelete)
+                let n = try await gallery.saveToPhotos([id], autoDelete: store.lib.settings.autoDelete, lib: store.lib, db: tagDB)
                 gen.message = n > 0 ? "앨범에 저장했어요" : "저장할 파일이 없어요"
                 if gallery.record(id) == nil { moveOrClose(next) }
             } catch {
