@@ -209,7 +209,7 @@ final class Gallery {
     }
 
     /// 사진 앱 'NAI Studio' 앨범에 원본 PNG 그대로 저장하고, 프리셋 앨범(캐릭터끼리 붙여서)에도 넣는다. 저장한 장 수를 돌려준다
-    func saveToPhotos(_ ids: [String], autoDelete: Bool, lib: Library? = nil, db: TagDB? = nil) async throws -> Int {
+    func saveToPhotos(_ ids: [String], autoDelete: Bool, deleteFav: Bool = false, lib: Library? = nil, db: TagDB? = nil) async throws -> Int {
         var status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         let full = status == .authorized
         if !(status == .authorized || status == .limited) {
@@ -235,11 +235,14 @@ final class Gallery {
         let album = found
         let made = IDList()
         let toSave = datas
+        // ★는 사진 앱에서도 즐겨찾기(하트)로 (전체 접근일 때만 — 추가 전용 권한으로는 못 바꾼다)
+        let favs = recs.map { full && $0.fav }
         try await PHPhotoLibrary.shared().performChanges {
             var placeholders: [PHObjectPlaceholder] = []
-            for d in toSave {
+            for (k, d) in toSave.enumerated() {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: d, options: nil)
+                if favs[k] { req.isFavorite = true }
                 if let p = req.placeholderForCreatedAsset {
                     placeholders.append(p)
                     made.ids.append(p.localIdentifier)
@@ -263,7 +266,7 @@ final class Gallery {
         }
         saveIndex()
         if autoDelete {
-            delete(Set(recs.filter { !$0.fav }.map(\.id)))
+            delete(Set(recs.filter { deleteFav || !$0.fav }.map(\.id)))
         }
         return datas.count
     }

@@ -425,6 +425,8 @@ struct GenSettings: Codable, Hashable {
     var guardFree = true
     var keep = 100
     var autoDelete = true
+    /// 저장하면 앱에서 지울 때 ★도 같이 지우기 (사진 앱에는 즐겨찾기로 남는다)
+    var autoDeleteFav = false
     /// 고정 시드 (nil이면 매번 무작위)
     var fixedSeed: Int?
     /// 인페인트 강도 (NAI 기본 1 = 칠한 곳을 완전히 새로)
@@ -459,6 +461,7 @@ struct GenSettings: Codable, Hashable {
         guardFree = c.v(.guardFree, d.guardFree)
         keep = c.v(.keep, d.keep)
         autoDelete = c.v(.autoDelete, d.autoDelete)
+        autoDeleteFav = c.v(.autoDeleteFav, d.autoDeleteFav)
         fixedSeed = c.v(.fixedSeed, nil as Int?)
         inpaintStrength = c.v(.inpaintStrength, d.inpaintStrength)
         background = c.v(.background, d.background)

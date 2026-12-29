@@ -8,6 +8,8 @@ struct GalleryView: View {
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
     @State private var importing: String?
+    /// 캐릭터별 정렬의 묶음 순서 (정렬·필터를 바꾸거나 '다시 정렬'할 때만 새로 잡는다)
+    @State private var groupOrder: [String] = []
     @State private var selecting = false
     @State private var sel = Set<String>()
     @State private var saving = false
@@ -93,6 +95,10 @@ struct GalleryView: View {
                     Picker("정렬", selection: $sort) {
                         ForEach(Sort.allCases) { Text($0.label).tag($0) }
                     }
+                    if sort == .byChar {
+                        Divider()
+                        Button { freezeGroups() } label: { Label("캐릭터 묶음 다시 정렬 (최근 순)", systemImage: "arrow.clockwise") }
+                    }
                 } label: {
                     Chip(text: sort.label, sub: "▾", on: false)
                 }
@@ -133,6 +139,7 @@ struct GalleryView: View {
         @Bindable var store = store
         let savedCount = gallery.items.filter { $0.saved && !$0.fav }.count
         let nofavCount = gallery.items.filter { !$0.fav }.count
+        let savedAllCount = gallery.items.filter(\.saved).count
         return DisclosureGroup(isExpanded: $showStorage) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("이미지는 이 앱 안에 저장돼요 (아이폰 설정 › 일반 › 저장 공간에서 이 앱 용량으로 보여요). 지우면 그만큼 돌아와요.")
@@ -151,10 +158,21 @@ struct GalleryView: View {
                      ? "앱이 알아서 지우지 않아요"
                      : "새로 생성할 때 한도를 넘으면 ★ 아닌 것 중 오래된 것부터 앱에서 지워요")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("사진 앱에 저장하면 앱에서는 지우기 (★ 제외)", isOn: $store.lib.settings.autoDelete)
+                Toggle("사진 앱에 저장하면 앱에서는 지우기", isOn: $store.lib.settings.autoDelete)
+                if store.lib.settings.autoDelete {
+                    Toggle("★도 지우기", isOn: $store.lib.settings.autoDeleteFav)
+                        .padding(.leading, 16)
+                    Text(store.lib.settings.autoDeleteFav
+                         ? "★도 저장하면 앱에서 지워요. 사진 앱에는 하트(즐겨찾기)로 남아요"
+                         : "★는 저장해도 앱에 남겨요. 사진 앱에는 하트(즐겨찾기)로 저장돼요")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.leading, 16)
+                }
                 Menu {
                     Button("사진 앱에 저장한 것 (★ 제외) · \(savedCount)장") { clean = .saved }
                         .disabled(savedCount == 0)
+                Button("사진 앱에 저장한 것 (★ 포함) · \(savedAllCount)장") { clean = .savedAll }
+                    .disabled(savedAllCount == savedCount)
                     Button("★ 아닌 것 전부 · \(nofavCount)장") { clean = .nofav }
                     Button("★ 포함 전부 · \(gallery.items.count)장", role: .destructive) { clean = .all }
                 } label: {
@@ -175,7 +193,7 @@ struct GalleryView: View {
     }
 
     enum CleanKind: String, Identifiable {
-        case saved, nofav, all, selected
+        case saved, savedAll, nofav, all, selected
         var id: String { rawValue }
     }
 
@@ -241,10 +259,11 @@ struct GalleryView: View {
             // 선택 중에는 탭 막대를 숨겨 아래 도구 막대와 겹치지 않게 (사진 앱처럼)
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
             .animation(.easeInOut(duration: 0.2), value: selecting)
-            .onChange(of: sort) { frames.map = [:] }
-            .onChange(of: charFilter) { frames.map = [:] }
-            .onChange(of: labelFilter) { frames.map = [:] }
-            .onChange(of: favOnly) { frames.map = [:] }
+            .onChange(of: sort) { frames.map = [:]; freezeGroups() }
+            .onChange(of: charFilter) { frames.map = [:]; freezeGroups() }
+            .onChange(of: labelFilter) { frames.map = [:]; freezeGroups() }
+            .onChange(of: favOnly) { frames.map = [:]; freezeGroups() }
+            .onAppear { if groupOrder.isEmpty { freezeGroups() } }
             .toolbar {
                 if !selecting {
                     ToolbarItem(placement: .topBarLeading) {
@@ -296,18 +315,34 @@ struct GalleryView: View {
         var id: String { name }
     }
 
-    /// 캐릭터별 묶음: 캐릭터 이름순(이름 없음은 맨 끝). 사진을 지우거나 저장해도 묶음 순서가 바뀌지 않게
-    /// (예전엔 각 캐릭터의 가장 최근 사진 순이라, 하나 지우면 묶음이 통째로 뒤로 밀려 건너뛰는 일이 생겼다)
+    private static let noName = "이름 없음"
+
+    /// 지금 보이는 사진 기준 최근 사진 순의 캐릭터 순서
+    private var recentOrder: [String] {
+        var order: [String] = []
+        var seen = Set<String>()
+        for r in filtered {
+            let k = Self.chars(r).first ?? Self.noName
+            if seen.insert(k).inserted { order.append(k) }
+        }
+        return order
+    }
+
+    /// 묶음 순서를 지금 최근 순으로 다시 잡는다
+    private func freezeGroups() {
+        groupOrder = recentOrder
+    }
+
+    /// 캐릭터별 묶음: 처음 잡은 최근 순서를 그대로 쓴다. 저장·삭제로 각 캐릭터의 최근 사진이 바뀌어도
+    /// 묶음이 통째로 자리를 옮겨 건너뛰는 일이 없게. 그 뒤에 새로 생긴 캐릭터는 맨 앞에
     private var charGroups: [CharGroup] {
-        let none = "이름 없음"
         var map: [String: [ImageRecord]] = [:]
         for r in filtered {
-            map[Self.chars(r).first ?? none, default: []].append(r)
+            map[Self.chars(r).first ?? Self.noName, default: []].append(r)
         }
-        let names = map.keys.sorted { a, b in
-            if a == none || b == none { return b == none && a != none }
-            return a.localizedStandardCompare(b) == .orderedAscending
-        }
+        let known = Set(groupOrder)
+        let fresh = recentOrder.filter { !known.contains($0) }
+        let names = fresh + groupOrder.filter { map[$0] != nil }
         return names.map { CharGroup(name: $0, items: map[$0] ?? []) }
     }
 
@@ -399,6 +434,7 @@ struct GalleryView: View {
     private var cleanTitle: String {
         switch clean {
         case .saved: return "사진 앱에 저장한 이미지 \(gallery.items.filter { $0.saved && !$0.fav }.count)장(★ 제외)을 앱에서 지울까요?"
+        case .savedAll: return "사진 앱에 저장한 이미지 \(gallery.items.filter(\.saved).count)장(★ 포함)을 앱에서 지울까요?"
         case .nofav: return "★ 아닌 이미지 \(gallery.items.filter { !$0.fav }.count)장을 앱에서 지울까요?"
         case .all: return "★ 포함 모든 이미지 \(gallery.items.count)장을 앱에서 지울까요?"
         case .selected: return "고른 \(sel.count)장을 지울까요?"
@@ -410,7 +446,7 @@ struct GalleryView: View {
     private var cleanNote: String {
         let ids: [ImageRecord]
         switch clean {
-        case .saved: return "사진 앱에 저장한 사본은 그대로 남아요"
+        case .saved, .savedAll: return "사진 앱에 저장한 사본은 그대로 남아요"
         case .nofav: ids = gallery.items.filter { !$0.fav }
         case .all: ids = gallery.items
         case .selected: ids = gallery.items.filter { sel.contains($0.id) }
@@ -424,6 +460,7 @@ struct GalleryView: View {
         let ids: Set<String>
         switch clean {
         case .saved: ids = Set(gallery.items.filter { $0.saved && !$0.fav }.map(\.id))
+        case .savedAll: ids = Set(gallery.items.filter(\.saved).map(\.id))
         case .nofav: ids = Set(gallery.items.filter { !$0.fav }.map(\.id))
         case .all: ids = Set(gallery.items.map(\.id))
         case .selected: ids = sel
@@ -440,7 +477,7 @@ struct GalleryView: View {
         saving = true
         Task {
             do {
-                let n = try await gallery.saveToPhotos(ids, autoDelete: store.lib.settings.autoDelete, lib: store.lib, db: tagDB)
+                let n = try await gallery.saveToPhotos(ids, autoDelete: store.lib.settings.autoDelete, deleteFav: store.lib.settings.autoDeleteFav, lib: store.lib, db: tagDB)
                 gen.message = "\(n)장을 'NAI Studio' 앨범에 저장했어요"
                 sel.removeAll()
                 selecting = false
@@ -697,7 +734,7 @@ struct ImageViewer: View {
         saving = true
         Task {
             do {
-                let n = try await gallery.saveToPhotos([id], autoDelete: store.lib.settings.autoDelete, lib: store.lib, db: tagDB)
+                let n = try await gallery.saveToPhotos([id], autoDelete: store.lib.settings.autoDelete, deleteFav: store.lib.settings.autoDeleteFav, lib: store.lib, db: tagDB)
                 gen.message = n > 0 ? "앨범에 저장했어요" : "저장할 파일이 없어요"
                 if gallery.record(id) == nil { moveOrClose(next) }
             } catch {
