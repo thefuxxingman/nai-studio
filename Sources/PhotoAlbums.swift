@@ -9,6 +9,12 @@ struct PhotoIndex: Codable {
     var albums: [String: String] = [:]
     /// 사진 → 직접 옮긴 프리셋 키 (사진 파일 안의 프리셋 정보보다 우선)
     var presets: [String: String] = [:]
+    /// 캐릭터 → 이름표 사진
+    var cards: [String: String] = [:]
+    /// '이름표' 앨범
+    var cardAlbum: String?
+    /// 지우다 만 옛 이름표 (삭제를 취소했을 때). 다음 '다시 맞추기' 때 지운다
+    var cardTrash: [String] = []
 
     init() {}
 
@@ -17,6 +23,9 @@ struct PhotoIndex: Codable {
         chars = try c.decodeIfPresent([String: String].self, forKey: .chars) ?? [:]
         albums = try c.decodeIfPresent([String: String].self, forKey: .albums) ?? [:]
         presets = try c.decodeIfPresent([String: String].self, forKey: .presets) ?? [:]
+        cards = try c.decodeIfPresent([String: String].self, forKey: .cards) ?? [:]
+        cardAlbum = try c.decodeIfPresent(String.self, forKey: .cardAlbum)
+        cardTrash = try c.decodeIfPresent([String].self, forKey: .cardTrash) ?? []
     }
 }
 
@@ -97,7 +106,7 @@ enum PhotoAlbums {
 
     // MARK: 사진 보관함
 
-    private static func folder() async throws -> PHCollectionList? {
+    static func folder() async throws -> PHCollectionList? {
         let o = PHFetchOptions()
         o.predicate = NSPredicate(format: "title = %@", folderTitle)
         if let f = PHCollectionList.fetchCollectionLists(with: .folder, subtype: .any, options: o).firstObject { return f }

@@ -653,6 +653,7 @@ struct PresetThumb: View {
 
 struct RandomPresetsView: View {
     @Environment(Store.self) private var store
+    @Environment(Gallery.self) private var gallery
     @Environment(TagDB.self) private var db
     @Environment(Generator.self) private var gen
     @Environment(\.dismiss) private var dismiss
@@ -992,7 +993,11 @@ struct RandomPresetsView: View {
                 TextField("한글 이름", text: $renameText)
                 Button("바꾸기") {
                     if let id = renameChar, let i = store.lib.chars.firstIndex(where: { $0.id == id }) {
+                        let before = NameCards.key(of: store.lib.chars[i])
                         store.lib.chars[i].name = renameText.trimmingCharacters(in: .whitespaces)
+                        let after = NameCards.key(of: store.lib.chars[i])
+                        // 사진 앱 프리셋 앨범 기록·이름표도 새 이름으로 (같은 이름이 있으면 합친다)
+                        Task { await gallery.renameCharacterKey(from: before, to: after) }
                     }
                     renameChar = nil
                 }

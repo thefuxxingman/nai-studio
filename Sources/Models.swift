@@ -571,6 +571,8 @@ struct Library: Codable {
     var cycle: [String: Int] = [:]
     /// 와일드카드로 뽑힌 태그와 같은 태그가 이미 있으면 지운다
     var wildDedupe = true
+    /// 사진 앱 프리셋 앨범의 캐릭터 이름표 (켜기, 캐릭터별 색)
+    var cards = NameCardSettings()
 
     init(chars: [CharacterTag], rows: [Row], wild: [Wildcard], recipe: Recipe) {
         self.chars = chars
@@ -592,6 +594,7 @@ struct Library: Codable {
         settings = c.v(.settings, GenSettings())
         cycle = c.v(.cycle, [:])
         wildDedupe = c.v(.wildDedupe, true)
+        cards = c.v(.cards, NameCardSettings())
     }
 }
 

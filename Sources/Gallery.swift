@@ -31,7 +31,9 @@ final class Gallery {
     @ObservationIgnored let dir: URL
     @ObservationIgnored private let cache = NSCache<NSString, UIImage>()
     /// 사진 앱 프리셋 앨범 정리 기록
-    @ObservationIgnored private var photoIndex = PhotoIndex()
+    @ObservationIgnored var photoIndex = PhotoIndex()
+    /// 이름표 설정(Library.cards)을 읽고 쓰려고
+    @ObservationIgnored weak var store: Store?
 
     init() {
         dir = Paths.root.appendingPathComponent("Gallery", isDirectory: true)
@@ -44,7 +46,7 @@ final class Gallery {
 
     private var photoIndexFile: URL { dir.appendingPathComponent("photos.json") }
 
-    private func savePhotoIndex() {
+    func savePhotoIndex() {
         if let d = try? JSONEncoder().encode(photoIndex) { try? d.write(to: photoIndexFile, options: .atomic) }
     }
 
@@ -125,6 +127,7 @@ final class Gallery {
         var added = 0, skipped = 0
         for (k, a) in assets.enumerated() {
             progress("가져오는 중 \(k + 1)/\(assets.count)")
+            if isCard(a.localIdentifier) { continue }
             guard let d = await PhotoAlbums.original(a), UIImage(data: d) != nil else { skipped += 1; continue }
             let date = (a.creationDate ?? Date()).addingTimeInterval(Double(k) * 0.001)
             if let r = try record(fromPNG: d, date: date, fav: a.isFavorite, lib: lib, db: db) {
@@ -211,12 +214,12 @@ final class Gallery {
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         guard status == .authorized else { throw AppError("사진 앱 접근을 '모든 사진'으로 허용해야 옮길 수 있어요") }
         var assets: [PHAsset] = []
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
-        var idx = photoIndex
-        defer {
-            photoIndex = idx
-            savePhotoIndex()
+        // 이름표는 옮기지 않는다
+        PHAsset.fetchAssets(withLocalIdentifiers: ids.filter { !isCard($0) }, options: nil).enumerateObjects { a, _, _ in
+            if let f = NameCards.originalFilename(a), NameCards.cleanName(fromFilename: f) != nil { return }
+            assets.append(a)
         }
+        var idx = photoIndex
         var photos: [(id: String, char: String)] = []
         var seeds: Set<UInt32> = []
         for (k, a) in assets.enumerated() {
@@ -230,7 +233,18 @@ final class Gallery {
         }
         progress("앨범 옮기는 중…")
         let target = PhotoAlbums.Info(preset: preset.name, presetID: preset.id, char: "")
-        try await PhotoAlbums.move(photos, to: target, index: &idx)
+        do {
+            try await PhotoAlbums.move(photos, to: target, index: &idx)
+        } catch {
+            photoIndex = idx
+            savePhotoIndex()
+            throw error
+        }
+        photoIndex = idx
+        savePhotoIndex()
+        // 이름표: 새 앨범에 처음 들어온 캐릭터면 넣고, 원래 앨범에 그 캐릭터 사진이 안 남았으면 뺀다
+        progress("이름표 맞추는 중…")
+        await syncCards()
         let inApp = setPreset(ids: Set(items.filter { $0.seed != 0 && seeds.contains($0.seed) }.map(\.id)), preset)
         return (photos.count, inApp)
     }
@@ -271,6 +285,10 @@ final class Gallery {
         }
         let target = PhotoAlbums.Info(preset: preset.name, presetID: preset.id, char: "")
         try await PhotoAlbums.move(photos, to: target, index: &idx)
+        photoIndex = idx
+        savePhotoIndex()
+        await syncCards()
+        idx = photoIndex   // 끝날 때(defer) 이름표 기록을 덮어쓰지 않게
         return (n, photos.count)
     }
 
@@ -349,6 +367,8 @@ final class Gallery {
             } catch {}
             photoIndex = idx
             savePhotoIndex()
+            // 이름표: 처음 들어온 캐릭터면 그 앨범에 이름표를 앞에
+            await syncCards(albumIDs: Set(infos.compactMap { photoIndex.albums[$0.albumKey] }))
         }
         for r in recs {
             if let i = items.firstIndex(where: { $0.id == r.id }) { items[i].saved = true }
@@ -386,6 +406,10 @@ final class Gallery {
         }
         try await PhotoAlbums.file(batch, index: &idx)
         done += batch.count
+        photoIndex = idx
+        savePhotoIndex()
+        if done > 0 { await syncCards() }
+        idx = photoIndex   // 끝날 때(defer) 이름표 기록을 덮어쓰지 않게
         return done
     }
 

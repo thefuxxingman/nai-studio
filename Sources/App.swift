@@ -18,6 +18,7 @@ struct NAIStudioApp: App {
     init() {
         let s = Store()
         let g = Gallery()
+        g.store = s
         _store = State(initialValue: s)
         _gallery = State(initialValue: g)
         _gen = State(initialValue: Generator(store: s, gallery: g))
@@ -42,6 +43,7 @@ struct RootView: View {
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
     @Environment(\.scenePhase) private var phase
+    @State private var lastPrune = Date.distantPast
 
     var body: some View {
         @Bindable var gallery = gallery
@@ -58,7 +60,14 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in
             if p != .active { store.saveNow() }
-            if p == .active { Keyboard.installTapToDismiss() }
+            if p == .active {
+                Keyboard.installTapToDismiss()
+                // 사진 앱에서 지운 사진 때문에 사진 없이 남은 이름표를 프리셋 앨범에서 뺀다 (가볍게, 10분에 한 번)
+                if gallery.cardsOn, Date().timeIntervalSince(lastPrune) > 600 {
+                    lastPrune = Date()
+                    Task { await gallery.pruneCards() }
+                }
+            }
         }
         .onAppear { Keyboard.installTapToDismiss() }
         // 생성 중에는 맨 위에 한 줄 표시 (몇 장째·걸린 시간). 상세 화면·시트 위에서도 보인다

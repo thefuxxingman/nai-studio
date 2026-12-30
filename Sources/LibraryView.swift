@@ -193,6 +193,7 @@ struct LibraryView: View {
 
 struct CharactersView: View {
     @Environment(Store.self) private var store
+    @Environment(Gallery.self) private var gallery
     @Environment(TagDB.self) private var db
     @State private var q = ""
     @State private var workIx: WorkIndex?
@@ -250,7 +251,10 @@ struct CharactersView: View {
             TextField("한글 이름", text: $renameText)
             Button("바꾸기") {
                 if let id = renameChar, let i = store.lib.chars.firstIndex(where: { $0.id == id }) {
+                    let before = NameCards.key(of: store.lib.chars[i])
                     store.lib.chars[i].name = renameText.trimmingCharacters(in: .whitespaces)
+                    let after = NameCards.key(of: store.lib.chars[i])
+                    Task { await gallery.renameCharacterKey(from: before, to: after) }
                 }
                 renameChar = nil
             }
@@ -264,9 +268,12 @@ struct CharactersView: View {
 struct CharEditor: View {
     @Environment(Store.self) private var store
     @Environment(TagDB.self) private var db
+    @Environment(Gallery.self) private var gallery
     let charID: String
     /// 태그 사전으로 찾은 작품 (비워 둘 때 쓰는 값)
     @State private var autoWork: String?
+    /// 열었을 때의 앨범 구분 이름 (닫을 때 바뀌었으면 사진 앱 기록·이름표도 바꾼다)
+    @State private var keyAtOpen: String?
 
     private func b(_ kp: WritableKeyPath<CharacterTag, String>) -> Binding<String> {
         Binding(
@@ -300,6 +307,15 @@ struct CharEditor: View {
         }
         .navigationTitle("캐릭터")
         .keyboardDone()
+        .onAppear {
+            if keyAtOpen == nil, let c = store.lib.chars.first(where: { $0.id == charID }) { keyAtOpen = NameCards.key(of: c) }
+        }
+        .onDisappear {
+            guard let before = keyAtOpen, let c = store.lib.chars.first(where: { $0.id == charID }) else { return }
+            let after = NameCards.key(of: c)
+            keyAtOpen = after
+            if before != after { Task { await gallery.renameCharacterKey(from: before, to: after) } }
+        }
         .task(id: store.lib.chars.first { $0.id == charID }?.tag ?? "") {
             let tag = store.lib.chars.first { $0.id == charID }?.tag ?? ""
             autoWork = await db.workIndex()?.work(tag)

@@ -22,6 +22,7 @@ enum PhotoImport {
         var notNAI = 0
         for (k, it) in items.enumerated() {
             progress("읽는 중 \(k + 1)/\(items.count)")
+            if let id = it.itemIdentifier, gallery.isCard(id) { continue }   // 이름표는 가져오지 않는다
             guard let d = try? await it.loadTransferable(type: Data.self) else { failed += 1; continue }
             guard PNGMeta.prompt(from: d) != nil || PNGMeta.texts(d)[PhotoAlbums.metaKey] != nil else { notNAI += 1; continue }
             var date: Date?
@@ -129,6 +130,9 @@ struct PhotoAppSection: View {
             }
             .disabled(organizing != nil)
             PhotoPresetMoveButton()
+            NavigationLink { NameCardSettingsView() } label: {
+                Label("캐릭터 이름표", systemImage: "person.text.rectangle")
+            }
         } header: {
             Text("사진 앱 프리셋 앨범")
         } footer: {
