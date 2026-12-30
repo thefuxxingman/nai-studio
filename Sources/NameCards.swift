@@ -68,6 +68,11 @@ enum NameCards {
     /// 목록 캐릭터의 앨범 구분 이름 (PhotoAlbums.charKey와 같은 규칙: 한글 이름, 없으면 태그)
     static func key(of c: CharacterTag) -> String { c.name.isEmpty ? normTag(c.tag) : c.name }
 
+    /// 프롬프트에 그 태그가 있는지 (가중치 안의 태그도)
+    static func prompt(_ p: String, has tag: String) -> Bool {
+        PromptBuilder.units(p).contains { normTag($0.weight == nil ? $0.raw : $0.text) == tag }
+    }
+
     static func originalFilename(_ a: PHAsset) -> String? {
         PHAssetResource.assetResources(for: a).first?.originalFilename
     }
@@ -567,29 +572,48 @@ extension Gallery {
         return todo.count
     }
 
+    /// 사진의 첫 캐릭터 태그 (기록, 없으면 PNG를 읽어 기록해 둔다)
+    private func photoTag(_ id: String) async -> String? {
+        if let t = photoIndex.tags[id] { return t }
+        guard let lib = store?.lib,
+              let a = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
+              let d = await PhotoAlbums.original(a), let p = PNGMeta.prompt(from: d) else { return nil }
+        let t = PresetMaker.charTag(p.chars.first?.prompt ?? "", lib: lib, db: nil)
+        if let t { photoIndex.tags[id] = t }
+        return t
+    }
+
     /// 캐릭터 한글 이름을 바꿨을 때: 앨범 기록·갤러리 라벨·색·이름표를 새 이름으로.
+    /// - tag: 이름을 바꾼 캐릭터의 태그
+    /// - shared: 바꾸기 전 이름을 다른 캐릭터(한글 이름이 같은 이격)도 쓰고 있음 → 그 태그가 있는 사진만 옮기고, 옛 이름표·색은 그 캐릭터 몫으로 둔다
     /// 새 이름이 이미 있는 캐릭터면 두 무리를 하나로 합치고 이미 있는 이름표를 쓴다
-    func renameCharacterKey(from old: String, to new: String) async {
+    func renameCharacterKey(from old: String, to new: String, tag: String, shared: Bool) async {
         guard old != new, !old.isEmpty, !new.isEmpty else { return }
-        // 갤러리 라벨 '캐릭터 N: 이름'
-        relabelCharacter(from: old, to: new)
-        // 색
-        if let st = store?.lib.cards.styles[old] {
+        relabelCharacter(from: old, to: new, onlyTag: shared ? tag : nil)
+        if !shared, let st = store?.lib.cards.styles[old] {
             if store?.lib.cards.styles[new] == nil { store?.lib.cards.styles[new] = st }
             store?.lib.cards.styles.removeValue(forKey: old)
         }
         let merge = photoIndex.cards[new] != nil
         let oldCard = photoIndex.cards[old]
-        // 앨범 기록 (이름표 사진은 아래에서 따로)
+        let cards = Set(photoIndex.cards.values)
+        let targets = photoIndex.chars.filter { $0.value == old && !cards.contains($0.key) }.map(\.key)
         var touched = false
-        for (id, c) in photoIndex.chars where c == old && id != oldCard {
-            photoIndex.chars[id] = new
-            touched = true
+        if shared {
+            // 한글 이름이 같은 이격 캐릭터 사진은 그대로: 이 캐릭터 태그가 있는 사진만
+            guard fullAccess else { savePhotoIndex(); return }
+            for id in targets where await photoTag(id) == tag {
+                photoIndex.chars[id] = new
+                touched = true
+            }
+        } else {
+            for id in targets { photoIndex.chars[id] = new }
+            touched = !targets.isEmpty
         }
         savePhotoIndex()
         guard fullAccess else { return }
         do {
-            if let oldCard {
+            if !shared, let oldCard {
                 if merge {
                     // 이미 있는 캐릭터 이름표를 쓰고, 옛 것은 빼고 지운다
                     try await detach([oldCard])
@@ -599,7 +623,7 @@ extension Gallery {
                     try await replaceCards([(char: old, newChar: new, color: st.color)])
                 }
             }
-            // 같은 앨범에 두 무리가 생겼으면 하나로
+            // 무리를 다시 맞춘다 (같은 앨범에 두 무리가 생겼으면 하나로, 새 이름 무리에는 이름표)
             if touched || merge {
                 var members = try await cardMembers()
                 for a in presetAlbums() {
@@ -611,6 +635,40 @@ extension Gallery {
         savePhotoIndex()
         store?.saveNow()
     }
+
+    /// 캐릭터 구분이 꼬였을 때: 프리셋 앨범의 모든 사진 파일을 다시 읽어 지금 목록 이름으로 캐릭터를 새로 정하고,
+    /// 갤러리 라벨도 고친 뒤 '다시 맞추기'를 한다
+    func rereadCharacters(db: TagDB?, progress: @escaping (String) -> Void) async throws -> Int {
+        guard fullAccess else { throw AppError("사진 앱 접근을 '모든 사진'으로 허용해야 해요") }
+        guard let lib = store?.lib else { return 0 }
+        let members = try await cardMembers()
+        let cards = cardIDs(members: members)
+        var seen: Set<String> = []
+        var assets: [PHAsset] = []
+        for album in presetAlbums() {
+            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { a, _, _ in
+                let id = a.localIdentifier
+                if !cards.contains(id), seen.insert(id).inserted { assets.append(a) }
+            }
+        }
+        var changed = 0
+        for (k, a) in assets.enumerated() {
+            progress("사진 다시 읽는 중 \(k + 1)/\(assets.count)")
+            guard let d = await PhotoAlbums.original(a), let p = PNGMeta.prompt(from: d) else { continue }
+            let first = p.chars.first?.prompt ?? ""
+            let id = a.localIdentifier
+            if let t = PresetMaker.charTag(first, lib: lib, db: db) { photoIndex.tags[id] = t }
+            let key = PhotoAlbums.charKey(first, lib: lib, db: db)
+            if photoIndex.chars[id] != key {
+                photoIndex.chars[id] = key
+                changed += 1
+            }
+        }
+        savePhotoIndex()
+        _ = refreshCharLabels(lib: lib, db: db)
+        try await resyncCards(progress: progress)
+        return changed
+    }
 }
 
 // MARK: - 설정 › 캐릭터 이름표
@@ -619,6 +677,7 @@ struct NameCardSettingsView: View {
     @Environment(Gallery.self) private var gallery
     @Environment(Store.self) private var store
     @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
     @State private var busy: String?
     @State private var editing: String?
     @State private var previews: [String: UIImage] = [:]
@@ -648,6 +707,15 @@ struct NameCardSettingsView: View {
                     Label("색 다시 고르기 (임시 색 \(temps)개)", systemImage: "paintpalette")
                 }
                 .disabled(busy != nil || temps == 0)
+                Button {
+                    run("사진에서 캐릭터 다시 읽기") {
+                        let n = try await gallery.rereadCharacters(db: tagDB.ready ? tagDB : nil) { busy = $0 }
+                        gen.message = n > 0 ? "사진 \(n)장의 캐릭터를 고치고 다시 맞췄어요" : "캐릭터가 바뀐 사진은 없었어요 · 다시 맞췄어요"
+                    }
+                } label: {
+                    Label("사진에서 캐릭터 다시 읽기", systemImage: "doc.text.magnifyingglass")
+                }
+                .disabled(busy != nil)
                 if let busy {
                     HStack(spacing: 8) {
                         ProgressView()
@@ -655,7 +723,7 @@ struct NameCardSettingsView: View {
                     }
                 }
             } footer: {
-                Text("사진 앱 프리셋 앨범에서 캐릭터마다 첫 사진 바로 앞에 이름표를 한 장 넣어요. PhotoViewer는 이걸 제목 줄로 보여 줘요. 켤 때는 먼저 흩어진 같은 캐릭터 사진을 한 무리로 모은 뒤 넣어요. '다시 맞추기'는 빠진 이름표 넣기·두 장 들어간 것 빼기·사진 없이 남은 것 빼기·흩어진 무리 모으기·지우다 만 옛 이름표 지우기를 한 번에 해요. 끄면 프리셋 앨범에서 이름표만 빠져요.")
+                Text("사진 앱 프리셋 앨범에서 캐릭터마다 첫 사진 바로 앞에 이름표를 한 장 넣어요. PhotoViewer는 이걸 제목 줄로 보여 줘요. 켤 때는 먼저 흩어진 같은 캐릭터 사진을 한 무리로 모은 뒤 넣어요. '다시 맞추기'는 빠진 이름표 넣기·두 장 들어간 것 빼기·사진 없이 남은 것 빼기·흩어진 무리 모으기·지우다 만 옛 이름표 지우기를 한 번에 해요. 끄면 프리셋 앨범에서 이름표만 빠져요.\n'사진에서 캐릭터 다시 읽기'는 캐릭터가 엉뚱한 무리에 들어가 있을 때 써요. 프리셋 앨범 사진 파일을 모두 다시 읽어서 지금 목록의 한글 이름으로 다시 나누고, 갤러리 라벨도 고쳐요 (사진이 많으면 오래 걸려요).")
             }
 
             let chars = listVersion >= 0 ? gallery.cardChars : []

@@ -252,9 +252,11 @@ struct CharactersView: View {
             Button("바꾸기") {
                 if let id = renameChar, let i = store.lib.chars.firstIndex(where: { $0.id == id }) {
                     let before = NameCards.key(of: store.lib.chars[i])
+                        let tag = normTag(store.lib.chars[i].tag)
+                        let shared = store.lib.chars.contains { $0.id != id && NameCards.key(of: $0) == before }
                     store.lib.chars[i].name = renameText.trimmingCharacters(in: .whitespaces)
                     let after = NameCards.key(of: store.lib.chars[i])
-                    Task { await gallery.renameCharacterKey(from: before, to: after) }
+                    Task { await gallery.renameCharacterKey(from: before, to: after, tag: tag, shared: shared) }
                 }
                 renameChar = nil
             }
@@ -274,6 +276,8 @@ struct CharEditor: View {
     @State private var autoWork: String?
     /// 열었을 때의 앨범 구분 이름 (닫을 때 바뀌었으면 사진 앱 기록·이름표도 바꾼다)
     @State private var keyAtOpen: String?
+    @State private var tagAtOpen = ""
+    @State private var sharedAtOpen = false
 
     private func b(_ kp: WritableKeyPath<CharacterTag, String>) -> Binding<String> {
         Binding(
@@ -308,13 +312,21 @@ struct CharEditor: View {
         .navigationTitle("캐릭터")
         .keyboardDone()
         .onAppear {
-            if keyAtOpen == nil, let c = store.lib.chars.first(where: { $0.id == charID }) { keyAtOpen = NameCards.key(of: c) }
+            if keyAtOpen == nil, let c = store.lib.chars.first(where: { $0.id == charID }) {
+                let k = NameCards.key(of: c)
+                keyAtOpen = k
+                tagAtOpen = normTag(c.tag)
+                sharedAtOpen = store.lib.chars.contains { $0.id != charID && NameCards.key(of: $0) == k }
+            }
         }
         .onDisappear {
             guard let before = keyAtOpen, let c = store.lib.chars.first(where: { $0.id == charID }) else { return }
             let after = NameCards.key(of: c)
+            let tag = tagAtOpen, shared = sharedAtOpen
             keyAtOpen = after
-            if before != after { Task { await gallery.renameCharacterKey(from: before, to: after) } }
+            tagAtOpen = normTag(c.tag)
+            sharedAtOpen = store.lib.chars.contains { $0.id != charID && NameCards.key(of: $0) == after }
+            if before != after { Task { await gallery.renameCharacterKey(from: before, to: after, tag: tag, shared: shared) } }
         }
         .task(id: store.lib.chars.first { $0.id == charID }?.tag ?? "") {
             let tag = store.lib.chars.first { $0.id == charID }?.tag ?? ""

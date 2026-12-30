@@ -994,10 +994,12 @@ struct RandomPresetsView: View {
                 Button("바꾸기") {
                     if let id = renameChar, let i = store.lib.chars.firstIndex(where: { $0.id == id }) {
                         let before = NameCards.key(of: store.lib.chars[i])
+                        let tag = normTag(store.lib.chars[i].tag)
+                        let shared = store.lib.chars.contains { $0.id != id && NameCards.key(of: $0) == before }
                         store.lib.chars[i].name = renameText.trimmingCharacters(in: .whitespaces)
                         let after = NameCards.key(of: store.lib.chars[i])
                         // 사진 앱 프리셋 앨범 기록·이름표도 새 이름으로 (같은 이름이 있으면 합친다)
-                        Task { await gallery.renameCharacterKey(from: before, to: after) }
+                        Task { await gallery.renameCharacterKey(from: before, to: after, tag: tag, shared: shared) }
                     }
                     renameChar = nil
                 }

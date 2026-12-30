@@ -9,6 +9,8 @@ struct PhotoIndex: Codable {
     var albums: [String: String] = [:]
     /// 사진 → 직접 옮긴 프리셋 키 (사진 파일 안의 프리셋 정보보다 우선)
     var presets: [String: String] = [:]
+    /// 사진 → 첫 캐릭터 태그 (이격 캐릭터 구분용)
+    var tags: [String: String] = [:]
     /// 캐릭터 → 이름표 사진
     var cards: [String: String] = [:]
     /// '이름표' 앨범
@@ -23,6 +25,7 @@ struct PhotoIndex: Codable {
         chars = try c.decodeIfPresent([String: String].self, forKey: .chars) ?? [:]
         albums = try c.decodeIfPresent([String: String].self, forKey: .albums) ?? [:]
         presets = try c.decodeIfPresent([String: String].self, forKey: .presets) ?? [:]
+        tags = try c.decodeIfPresent([String: String].self, forKey: .tags) ?? [:]
         cards = try c.decodeIfPresent([String: String].self, forKey: .cards) ?? [:]
         cardAlbum = try c.decodeIfPresent(String.self, forKey: .cardAlbum)
         cardTrash = try c.decodeIfPresent([String].self, forKey: .cardTrash) ?? []
@@ -42,6 +45,8 @@ enum PhotoAlbums {
         var preset: String?
         var presetID: String?
         var char: String
+        /// 첫 캐릭터 칸의 태그 (한글 이름이 같은 이격 캐릭터를 가르려고)
+        var tag: String? = nil
 
         var albumKey: String { presetID ?? preset.map { "name:" + $0 } ?? "none" }
         var albumTitle: String { preset ?? PhotoAlbums.noPreset }
@@ -62,7 +67,9 @@ enum PhotoAlbums {
         if name == nil, let l = r.comp.labels.first(where: { $0.hasPrefix("🎲 프리셋: ") }) {
             name = String(l.dropFirst("🎲 프리셋: ".count))
         }
-        return Info(preset: name, presetID: r.comp.presetID, char: charKey(r.comp.chars.first?.prompt ?? "", lib: lib, db: db))
+        let first = r.comp.chars.first?.prompt ?? ""
+        return Info(preset: name, presetID: r.comp.presetID, char: charKey(first, lib: lib, db: db),
+                    tag: PresetMaker.charTag(first, lib: lib, db: db))
     }
 
     private static func bag(_ s: String) -> Set<String> {
@@ -178,7 +185,10 @@ enum PhotoAlbums {
     static func file(_ photos: [(id: String, info: Info)], index: inout PhotoIndex) async throws {
         guard !photos.isEmpty else { return }
         let f = try await folder()
-        for p in photos { index.chars[p.id] = p.info.char }
+        for p in photos {
+            index.chars[p.id] = p.info.char
+            if let t = p.info.tag { index.tags[p.id] = t }
+        }
         var order: [String] = []
         var groups: [String: [(id: String, info: Info)]] = [:]
         for p in photos {

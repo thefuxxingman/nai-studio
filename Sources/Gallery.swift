@@ -292,16 +292,42 @@ final class Gallery {
         return (n, photos.count)
     }
 
-    /// 갤러리 라벨 '캐릭터 N: 옛 이름'을 새 이름으로
-    func relabelCharacter(from old: String, to new: String) {
+    /// 갤러리 라벨 '캐릭터 N: 옛 이름'('🎲 캐릭터 N: …' 포함)을 새 이름으로.
+    /// onlyTag가 있으면 그 칸 프롬프트에 그 태그가 있는 사진만 (한글 이름이 같은 이격 캐릭터를 건드리지 않게)
+    func relabelCharacter(from old: String, to new: String, onlyTag: String? = nil) {
         var changed = false
         for i in items.indices {
-            for (j, l) in items[i].comp.labels.enumerated() where l.hasPrefix("캐릭터 ") && l.hasSuffix(": " + old) {
+            for (j, l) in items[i].comp.labels.enumerated() where (l.hasPrefix("캐릭터 ") || l.hasPrefix("🎲 캐릭터 ")) && l.hasSuffix(": " + old) {
+                if let tag = onlyTag {
+                    let head = l.hasPrefix("🎲 ") ? String(l.dropFirst(2)) : l
+                    let num = Int(head.dropFirst("캐릭터 ".count).prefix { $0.isNumber }) ?? 0
+                    let prompt = num >= 1 && num <= items[i].comp.chars.count ? items[i].comp.chars[num - 1].prompt : ""
+                    guard NameCards.prompt(prompt, has: tag) else { continue }
+                }
                 items[i].comp.labels[j] = String(l.dropLast(old.count)) + new
                 changed = true
             }
         }
         if changed { saveIndex() }
+    }
+
+    /// 갤러리 라벨 '캐릭터 N: 이름'을 지금 목록 이름으로 다시 쓴다 (캐릭터 구분이 꼬였을 때 고치기)
+    func refreshCharLabels(lib: Library, db: TagDB?) -> Int {
+        var n = 0
+        for i in items.indices {
+            for (j, l) in items[i].comp.labels.enumerated() where l.hasPrefix("캐릭터 ") || l.hasPrefix("🎲 캐릭터 ") {
+                guard let colon = l.range(of: ": ") else { continue }
+                let head = l.hasPrefix("🎲 ") ? String(l.dropFirst(2)) : l
+                let num = Int(head.dropFirst("캐릭터 ".count).prefix { $0.isNumber }) ?? 0
+                guard num >= 1 && num <= items[i].comp.chars.count else { continue }
+                let key = PhotoAlbums.charKey(items[i].comp.chars[num - 1].prompt, lib: lib, db: db)
+                guard key != "캐릭터 없음", String(l[colon.upperBound...]) != key else { continue }
+                items[i].comp.labels[j] = String(l[..<colon.upperBound]) + key
+                n += 1
+            }
+        }
+        if n > 0 { saveIndex() }
+        return n
     }
 
     func toggleFav(_ id: String) {

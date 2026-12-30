@@ -74,7 +74,14 @@ struct RootView: View {
         .onChange(of: gen.running || gen.busy, initial: true) { _, on in
             GenIslandWindow.shared.set(on, gen: gen, store: store)
         }
-        .task { await tagDB.load() }
+        .task {
+            await tagDB.load()
+            // 한 번만: 한글 이름이 같은 이격 캐릭터 이름을 바꿨을 때 갤러리 라벨이 둘 다 바뀌었던 것 바로잡기
+            if !UserDefaults.standard.bool(forKey: "charLabelsFixed1") {
+                _ = gallery.refreshCharLabels(lib: store.lib, db: tagDB.ready ? tagDB : nil)
+                UserDefaults.standard.set(true, forKey: "charLabelsFixed1")
+            }
+        }
         .task(id: phase) {
             // 화면에 떠 있는 동안 2분마다 Opus 잔량·Anlas 갱신
             guard phase == .active else { return }
