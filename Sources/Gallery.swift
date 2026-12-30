@@ -136,7 +136,7 @@ final class Gallery {
             if let r = try record(fromPNG: d, date: date, fav: a.isFavorite, lib: lib, db: db) {
                 added += 1
                 var stars = 0
-                if #available(iOS 27, *) { stars = a.rating.rawValue }
+                stars = PhotoRating.get(a)
                 attach(r.id, asset: a.localIdentifier, rating: stars, save: false)
                 // 사진 앱에서 다른 프리셋으로 옮겨 둔 사진이면 그 프리셋으로
                 if let key = photoIndex.presets[a.localIdentifier], let p = PhotoAlbums.preset(forKey: key, lib: lib) {
@@ -457,20 +457,13 @@ final class Gallery {
 
     /// 사진 앱 사진의 별점 바꾸기. 못 하면(권한·iOS 버전) 조용히 넘어간다
     static func ratePhotos(_ assetIDs: [String], _ value: Int) async {
-        guard #available(iOS 27, *) else { return }
+        guard PhotoRating.supported else { return }
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }
         let found = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
         guard found.count > 0 else { return }
-        let r = PHAsset.Rating(rawValue: value) ?? .unset
         try? await PHPhotoLibrary.shared().performChanges {
-            found.enumerateObjects { a, _, _ in PHAssetChangeRequest(for: a).rating = r }
+            found.enumerateObjects { a, _, _ in PhotoRating.set(PHAssetChangeRequest(for: a), value) }
         }
-    }
-
-    /// 별점을 쓸 수 있는 iOS인지 (iOS 27부터 사진 앱 별점)
-    static var ratingsSupported: Bool {
-        if #available(iOS 27, *) { return true }
-        return false
     }
 
     func delete(_ ids: Set<String>) {
@@ -527,7 +520,7 @@ final class Gallery {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: d, options: nil)
                 if favs[k] { req.isFavorite = true }
-                if #available(iOS 27, *), rates[k] > 0, let r = PHAsset.Rating(rawValue: rates[k]) { req.rating = r }
+                if rates[k] > 0 { PhotoRating.set(req, rates[k]) }
                 if let p = req.placeholderForCreatedAsset {
                     placeholders.append(p)
                     made.ids.append(p.localIdentifier)

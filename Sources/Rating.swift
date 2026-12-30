@@ -1,4 +1,27 @@
 import SwiftUI
+import Photos
+
+/// 사진 앱 별점 (iOS 27의 PHAsset.rating / PHAssetChangeRequest.rating, 0 = 없음, 1~5).
+/// 빌드 실행기의 Xcode가 iOS 27 SDK보다 낮아도 되게 이름(KVC)으로 부른다. 없는 iOS에서는 아무것도 안 한다
+enum PhotoRating {
+    private static let key = "rating"
+    private static let getter = NSSelectorFromString("rating")
+    private static let setter = NSSelectorFromString("setRating:")
+
+    /// 이 iOS가 사진 앱 별점을 지원하는지
+    static var supported: Bool { PHAssetChangeRequest.instancesRespond(to: setter) }
+
+    static func get(_ a: PHAsset) -> Int {
+        guard a.responds(to: getter), let n = a.value(forKey: key) as? NSNumber else { return 0 }
+        return min(max(n.intValue, 0), 5)
+    }
+
+    /// performChanges 안에서만 부른다
+    static func set(_ req: PHAssetChangeRequest, _ value: Int) {
+        guard req.responds(to: setter) else { return }
+        req.setValue(NSNumber(value: min(max(value, 0), 5)), forKey: key)
+    }
+}
 
 /// 별점 모드 막대: ★1~★5를 한 번 누르면 별점을 넣고 사진 앱에 저장한 뒤 다음 사진으로 (photo viewer의 별점 모드와 같은 모양)
 struct RatingModeBar: View {

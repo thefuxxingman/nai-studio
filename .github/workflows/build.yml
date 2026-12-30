@@ -12,11 +12,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    # 사진 앱 별점(iOS 27 API) 때문에 Xcode 27 실행기에서 빌드 (photo viewer와 같은 실행기)
+    # Intel·Apple Silicon 실행기 두 곳에 동시에 줄을 서서 먼저 잡힌 쪽이 빌드, 늦은 쪽은 건너뜀
     strategy:
       fail-fast: false
       matrix:
-        runner: [xcode-27]
+        runner: [macos-15-intel, macos-15]
     runs-on: ${{ matrix.runner }}
     continue-on-error: true
     timeout-minutes: 30

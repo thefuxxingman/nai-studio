@@ -33,7 +33,7 @@ enum PhotoImport {
                 date = a.creationDate
                 fav = a.isFavorite
                 asset = id
-                if #available(iOS 27, *) { stars = a.rating.rawValue }
+                stars = PhotoRating.get(a)
             }
             list.append((d, date, fav, asset, stars))
         }
