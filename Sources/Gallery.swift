@@ -34,6 +34,9 @@ final class Gallery {
     @ObservationIgnored var photoIndex = PhotoIndex()
     /// 이름표 설정(Library.cards)을 읽고 쓰려고
     @ObservationIgnored weak var store: Store?
+    /// 사진마다 캐릭터 칸별로 찾은 목록 캐릭터 태그 (목록의 태그 모음이 바뀌면 비운다)
+    @ObservationIgnored private var slotTagCache: [String: [String?]] = [:]
+    @ObservationIgnored private var slotTagKey = 0
 
     init() {
         dir = Paths.root.appendingPathComponent("Gallery", isDirectory: true)
@@ -292,6 +295,37 @@ final class Gallery {
         return (n, photos.count)
     }
 
+    /// 갤러리 캐릭터 이름 풀이: 목록 › 캐릭터의 태그 → 한글 이름 (한 번 만들어 여러 사진에 쓴다)
+    func charNamer() -> CharNamer {
+        var dict: [String: String] = [:]
+        for c in store?.lib.chars ?? [] {
+            let t = normTag(c.tag)
+            if !t.isEmpty, dict[t] == nil { dict[t] = c.name.isEmpty ? t : c.name }
+        }
+        var h = Hasher()
+        for k in dict.keys.sorted() { h.combine(k) }
+        let key = h.finalize()
+        if key != slotTagKey {
+            slotTagCache = [:]
+            slotTagKey = key
+        }
+        return CharNamer(names: dict, gallery: self)
+    }
+
+    /// 사진의 캐릭터 칸마다 처음 나오는 목록 캐릭터 태그 (없으면 nil)
+    func slotTags(_ r: ImageRecord, known: [String: String]) -> [String?] {
+        if let c = slotTagCache[r.id] { return c }
+        let tags: [String?] = r.comp.chars.map { slot in
+            for u in PromptBuilder.units(slot.prompt) {
+                let k = normTag(u.weight == nil ? u.raw : u.text)
+                if known[k] != nil { return k }
+            }
+            return nil
+        }
+        slotTagCache[r.id] = tags
+        return tags
+    }
+
     /// 갤러리 라벨 '캐릭터 N: 옛 이름'('🎲 캐릭터 N: …' 포함)을 새 이름으로.
     /// onlyTag가 있으면 그 칸 프롬프트에 그 태그가 있는 사진만 (한글 이름이 같은 이격 캐릭터를 건드리지 않게)
     func relabelCharacter(from old: String, to new: String, onlyTag: String? = nil) {
@@ -460,5 +494,36 @@ final class Gallery {
             box.id = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title).placeholderForCreatedAssetCollection.localIdentifier
         }
         return PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [box.id], options: nil).firstObject
+    }
+}
+
+/// 사진 → 캐릭터 이름들. 캐릭터 칸 프롬프트에 목록 › 캐릭터의 태그가 있으면 지금 그 한글 이름
+/// (이름을 바꾸면 바로 따라오고, 한글 이름이 같아도 태그가 다른 이격 캐릭터는 이름만 다르게 지어 주면 갈린다).
+/// 목록에 없는 캐릭터는 만들 때 적어 둔 라벨 이름
+@MainActor
+struct CharNamer {
+    let names: [String: String]
+    let gallery: Gallery
+
+    func names(_ r: ImageRecord) -> [String] {
+        let tags = gallery.slotTags(r, known: names)
+        var bySlot: [Int: String] = [:]
+        for raw in r.comp.labels {
+            let l = GalleryView.plain(raw)
+            guard let m = l.range(of: #"^(캐릭터 )?\d+: "#, options: .regularExpression) else { continue }
+            let head = l[m]
+            let num = Int(head.filter(\.isNumber)) ?? 0
+            if bySlot[num] == nil { bySlot[num] = String(l[m.upperBound...]) }
+        }
+        var out: [String] = []
+        if tags.isEmpty {
+            for n in GalleryView.chars(r) where !out.contains(n) { out.append(n) }
+            return out
+        }
+        for (i, t) in tags.enumerated() {
+            guard let n = t.flatMap({ names[$0] }) ?? bySlot[i + 1] else { continue }
+            if !out.contains(n) { out.append(n) }
+        }
+        return out
     }
 }

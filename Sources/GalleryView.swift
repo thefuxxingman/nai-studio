@@ -59,9 +59,10 @@ struct GalleryView: View {
     }
 
     private var filtered: [ImageRecord] {
+        let nm = gallery.charNamer()
         var list = gallery.items.filter { r in
             (!favOnly || r.fav)
-                && (charFilter.map { Self.chars(r).contains($0) } ?? true)
+                && (charFilter.map { nm.names(r).contains($0) } ?? true)
                 && (labelFilter.map { Self.chips(r).contains($0) } ?? true)
         }
         if sort == .oldest { list.reverse() }
@@ -70,7 +71,8 @@ struct GalleryView: View {
 
     private var allChars: [String] {
         var seen: [String: Int] = [:]
-        for r in gallery.items { for c in Self.chars(r) { seen[c, default: 0] += 1 } }
+        let nm = gallery.charNamer()
+        for r in gallery.items { for c in nm.names(r) { seen[c, default: 0] += 1 } }
         return seen.keys.sorted { seen[$0]! > seen[$1]! }
     }
 
@@ -364,8 +366,9 @@ struct GalleryView: View {
     private var recentOrder: [String] {
         var order: [String] = []
         var seen = Set<String>()
+        let nm = gallery.charNamer()
         for r in filtered {
-            let k = Self.chars(r).first ?? Self.noName
+            let k = nm.names(r).first ?? Self.noName
             if seen.insert(k).inserted { order.append(k) }
         }
         return order
@@ -380,8 +383,9 @@ struct GalleryView: View {
     /// 묶음이 통째로 자리를 옮겨 건너뛰는 일이 없게. 그 뒤에 새로 생긴 캐릭터는 맨 앞에
     private var charGroups: [CharGroup] {
         var map: [String: [ImageRecord]] = [:]
+        let nm = gallery.charNamer()
         for r in filtered {
-            map[Self.chars(r).first ?? Self.noName, default: []].append(r)
+            map[nm.names(r).first ?? Self.noName, default: []].append(r)
         }
         let known = Set(groupOrder)
         let fresh = recentOrder.filter { !known.contains($0) }
@@ -580,7 +584,7 @@ struct ImageViewer: View {
         if let p = r.comp.labels.map(GalleryView.plain).first(where: { $0.hasPrefix("프리셋: ") }) {
             out.append(String(p.dropFirst("프리셋: ".count)))
         }
-        for c in GalleryView.chars(r) where !out.contains(c) { out.append(c) }
+        for c in gallery.charNamer().names(r) where !out.contains(c) { out.append(c) }
         return out
     }
 
