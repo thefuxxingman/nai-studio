@@ -202,6 +202,8 @@ struct GalleryView: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(.leading, 16)
                 }
+                Text("별점(★1~5)은 사진 앱에도 별점으로 들어가요. 사진 앱에서 보려면 설정 앱 › 앱 › 사진 › 보기 옵션에서 별점 표시를 켜 주세요")
+                    .font(.caption).foregroundStyle(.secondary)
                 Menu {
                     Button("사진 앱에 저장한 것 (★ 제외) · \(savedCount)장") { clean = .saved }
                         .disabled(savedCount == 0)
@@ -332,6 +334,13 @@ struct GalleryView: View {
                             .disabled(sel.isEmpty || saving)
                         Button { pickPreset = true } label: { Label("프리셋 바꾸기", systemImage: "arrow.left.arrow.right.square") }
                             .disabled(sel.isEmpty || saving)
+                        Menu {
+                            RatingMenuItems(rating: nil) { n in
+                                gallery.setRatings(Array(sel), n)
+                                gen.message = n > 0 ? "\(sel.count)장에 ★\(n)" : "\(sel.count)장 별점을 지웠어요"
+                            }
+                        } label: { Label("별점", systemImage: "star.square") }
+                            .disabled(sel.isEmpty)
                         Button(role: .destructive) { clean = .selected } label: { Image(systemName: "trash") }
                             .disabled(sel.isEmpty)
                     }
@@ -454,6 +463,18 @@ struct GalleryView: View {
                     Image(systemName: "star.fill").font(.caption).foregroundStyle(Theme.accent).padding(5).shadow(radius: 2)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if r.rating > 0 {
+                    HStack(spacing: 1) {
+                        Image(systemName: "star.fill").font(.system(size: 9, weight: .bold))
+                        Text("\(r.rating)").font(.caption2.weight(.bold).monospacedDigit())
+                    }
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Color.yellow, in: Capsule())
+                    .padding(4)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if selecting {
                     Image(systemName: sel.contains(r.id) ? "checkmark.circle.fill" : "circle")
@@ -558,6 +579,11 @@ struct ImageViewer: View {
     @State private var made: [(String, String)] = []
     @State private var importing: ImportedPrompt?
     @State private var confirmDelete = false
+    /// 별점 모드: ★를 누르면 저장하고 다음 사진으로
+    @State private var ratingMode = false
+    /// 별점 모드 저장은 한 장씩 차례로 (사진 앱 앨범 기록이 겹치지 않게)
+    @State private var saveChain: Task<Void, Never>?
+    @State private var pendingSaves = 0
     /// 밀기 상태 (사진과 배경만 이걸 읽어서, 끄는 동안 화면 전체가 다시 그려지지 않게)
     @State private var drag = ViewerDrag()
     @State private var hideBars = false
@@ -620,7 +646,19 @@ struct ImageViewer: View {
             .onChange(of: showInfo) {
                 withAnimation(.spring(duration: 0.35, bounce: 0)) { drag.lift = showInfo ? 1 : 0 }
             }
-            .toolbar(chrome && !hideBars ? .visible : .hidden, for: .navigationBar, .bottomBar)
+            .overlay(alignment: .bottom) {
+                if ratingMode, !hideBars, let r = rec {
+                    let pages = self.list
+                    let i = pages.firstIndex(where: { $0.id == r.id }) ?? 0
+                    RatingModeBar(rating: r.rating, canBack: i > 0, canForward: i + 1 < pages.count,
+                                  onRate: rateAndSave, onStep: step, onClose: { ratingMode = false })
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: ratingMode)
+            .toolbar(chrome && !hideBars ? .visible : .hidden, for: .navigationBar)
+            .toolbar(chrome && !hideBars && !ratingMode ? .visible : .hidden, for: .bottomBar)
             .toolbarBackground(.hidden, for: .navigationBar, .bottomBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -629,7 +667,7 @@ struct ImageViewer: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 2) {
                         if let i = pages.firstIndex(where: { $0.id == current }) {
-                            Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터")).font(.caption2).foregroundStyle(.secondary)
+                            Text("\(i + 1) / \(pages.count)" + (ids == nil ? "" : " · 필터") + ((rec?.rating ?? 0) > 0 ? " · ★\(rec?.rating ?? 0)" : "")).font(.caption2).foregroundStyle(.secondary)
                         }
                         if let r = rec {
                             let chips = topChips(r)
@@ -661,7 +699,16 @@ struct ImageViewer: View {
                         Image(systemName: rec?.fav == true ? "star.fill" : "star")
                     }
                     Spacer()
-                    Button { save() } label: { Label("저장", systemImage: "square.and.arrow.down") }.disabled(saving)
+                    Menu {
+                        Button { ratingMode = true } label: { Label("별점 모드 (누르면 저장하고 다음)", systemImage: "star.square.on.square") }
+                        Section("이 사진 별점") {
+                            RatingMenuItems(rating: rec?.rating) { n in gallery.setRating(current, n) }
+                        }
+                    } label: {
+                        Label("별점", systemImage: (rec?.rating ?? 0) > 0 ? "star.square.fill" : "star.square")
+                    }
+                    Spacer()
+                    Button { save() } label: { Label("저장", systemImage: "square.and.arrow.down") }.disabled(saving || pendingSaves > 0)
                     Spacer()
                     Button { showInfo = true } label: { Label("정보", systemImage: "info.circle") }
                     Spacer()
@@ -853,6 +900,46 @@ struct ImageViewer: View {
 
     private func moveOrClose(_ next: String?) {
         if let next { current = next } else { dismiss() }
+    }
+
+    /// 별점 모드에서 ★n: 별점을 넣고 (아직이면) 사진 앱에 저장, 바로 다음 사진으로
+    private func rateAndSave(_ n: Int) {
+        guard let r = rec else { return }
+        let id = r.id
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        gallery.setRating(id, n)          // 이미 저장한 사진이면 사진 앱 별점도 바뀐다
+        let pages = self.list
+        var fwd: String?
+        if let i = pages.firstIndex(where: { $0.id == id }), i + 1 < pages.count { fwd = pages[i + 1].id }
+        if let fwd { withAnimation(.easeInOut(duration: 0.3)) { current = fwd } }
+        if r.saved {
+            gen.message = "★\(n)로 바꿨어요"
+            return
+        }
+        let prior = saveChain
+        pendingSaves += 1
+        saveChain = Task { @MainActor in
+            await prior?.value
+            do {
+                let c = try await gallery.saveToPhotos([id], autoDelete: store.lib.settings.autoDelete, deleteFav: store.lib.settings.autoDeleteFav, lib: store.lib, db: tagDB)
+                gen.message = c > 0 ? "★\(n) · 저장했어요" : "저장할 파일이 없어요"
+            } catch {
+                gen.message = error.localizedDescription
+            }
+            pendingSaves -= 1
+            // 마지막 사진을 저장하고 앱에서 지웠으면 앞 사진으로, 없으면 닫기
+            if current == id, gallery.record(id) == nil {
+                if let last = self.list.last?.id { current = last } else { dismiss() }
+            }
+        }
+    }
+
+    private func step(_ d: Int) {
+        let pages = self.list
+        guard let i = pages.firstIndex(where: { $0.id == current }) else { return }
+        let t = i + d
+        guard t >= 0, t < pages.count else { return }
+        withAnimation(.easeInOut(duration: 0.3)) { current = pages[t].id }
     }
 
     private func deleteCurrent() {

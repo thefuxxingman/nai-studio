@@ -17,7 +17,7 @@ enum PhotoImport {
                        progress: @escaping (String?) -> Void) async {
         guard !items.isEmpty else { return }
         progress("읽는 중…")
-        var list: [(Data, Date?, Bool)] = []
+        var list: [(Data, Date?, Bool, String?, Int)] = []
         var failed = 0
         var notNAI = 0
         for (k, it) in items.enumerated() {
@@ -27,11 +27,15 @@ enum PhotoImport {
             guard PNGMeta.prompt(from: d) != nil || PNGMeta.texts(d)[PhotoAlbums.metaKey] != nil else { notNAI += 1; continue }
             var date: Date?
             var fav = false
+            var asset: String?
+            var stars = 0
             if let id = it.itemIdentifier, let a = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject {
                 date = a.creationDate
                 fav = a.isFavorite
+                asset = id
+                if #available(iOS 27, *) { stars = a.rating.rawValue }
             }
-            list.append((d, date, fav))
+            list.append((d, date, fav, asset, stars))
         }
         do {
             let (a, b) = try gallery.importPNGs(list, lib: lib, db: db)

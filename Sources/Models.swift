@@ -631,6 +631,26 @@ struct ImageRecord: Codable, Identifiable, Hashable {
     var fav: Bool = false
     var saved: Bool = false
     var bytes: Int
+    /// 별점 0~5 (0 = 없음). 사진 앱에 저장할 때 사진 앱 별점으로 같이 들어간다 (iOS 27)
+    var rating: Int = 0
+    /// 사진 앱에 저장된 사진 (저장 뒤 별점을 바꾸면 사진 앱 쪽도 바꾼다)
+    var asset: String?
+}
+
+extension ImageRecord {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        date = try c.decode(Date.self, forKey: .date)
+        seed = try c.decode(UInt32.self, forKey: .seed)
+        model = try c.decode(String.self, forKey: .model)
+        comp = try c.decode(Composition.self, forKey: .comp)
+        fav = (try? c.decode(Bool.self, forKey: .fav)) ?? false
+        saved = (try? c.decode(Bool.self, forKey: .saved)) ?? false
+        bytes = (try? c.decode(Int.self, forKey: .bytes)) ?? 0
+        rating = (try? c.decode(Int.self, forKey: .rating)) ?? 0
+        asset = try? c.decode(String.self, forKey: .asset)
+    }
 }
 
 struct AppError: LocalizedError {

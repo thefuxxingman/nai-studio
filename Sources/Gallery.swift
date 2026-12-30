@@ -135,6 +135,9 @@ final class Gallery {
             let date = (a.creationDate ?? Date()).addingTimeInterval(Double(k) * 0.001)
             if let r = try record(fromPNG: d, date: date, fav: a.isFavorite, lib: lib, db: db) {
                 added += 1
+                var stars = 0
+                if #available(iOS 27, *) { stars = a.rating.rawValue }
+                attach(r.id, asset: a.localIdentifier, rating: stars, save: false)
                 // 사진 앱에서 다른 프리셋으로 옮겨 둔 사진이면 그 프리셋으로
                 if let key = photoIndex.presets[a.localIdentifier], let p = PhotoAlbums.preset(forKey: key, lib: lib) {
                     setPreset(ids: [r.id], p, save: false)
@@ -147,13 +150,17 @@ final class Gallery {
     }
 
     /// 사진 골라서 가져오기 (데이터와 날짜)
-    func importPNGs(_ list: [(Data, Date?, Bool)], lib: Library, db: TagDB?) throws -> (Int, Int) {
+    /// (데이터, 날짜, 즐겨찾기, 사진 앱 사진, 별점)
+    func importPNGs(_ list: [(Data, Date?, Bool, String?, Int)], lib: Library, db: TagDB?) throws -> (Int, Int) {
         var added = 0, skipped = 0
         let now = Date()
         for (k, e) in list.enumerated() {
             guard UIImage(data: e.0) != nil else { skipped += 1; continue }
             let date = e.1 ?? now.addingTimeInterval(Double(k - list.count))
-            if try record(fromPNG: e.0, date: date, fav: e.2, lib: lib, db: db) != nil { added += 1 } else { skipped += 1 }
+            if let r = try record(fromPNG: e.0, date: date, fav: e.2, lib: lib, db: db) {
+                added += 1
+                attach(r.id, asset: e.3, rating: e.4, save: false)
+            } else { skipped += 1 }
         }
         items.sort { $0.date > $1.date }
         saveIndex()
@@ -422,6 +429,50 @@ final class Gallery {
         saveIndex()
     }
 
+    /// 사진 앱에서 가져온 기록에 그 사진과 별점을 이어 둔다
+    func attach(_ id: String, asset: String?, rating: Int, save: Bool = true) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].asset = asset
+        items[i].rating = min(max(rating, 0), 5)
+        if save { saveIndex() }
+    }
+
+    /// 별점 (0 = 없음)
+    func setRating(_ id: String, _ value: Int, save: Bool = true) {
+        setRatings([id], value, save: save)
+    }
+
+    /// 여러 장 별점. 이미 사진 앱에 저장한 사진은 사진 앱 별점도 같이 바꾼다 (iOS 27, 전체 접근)
+    func setRatings(_ ids: [String], _ value: Int, save: Bool = true, syncPhotos: Bool = true) {
+        let v = min(max(value, 0), 5)
+        var assets: [String] = []
+        for id in ids {
+            guard let i = items.firstIndex(where: { $0.id == id }) else { continue }
+            items[i].rating = v
+            if items[i].saved, let a = items[i].asset { assets.append(a) }
+        }
+        if save { saveIndex() }
+        if syncPhotos, !assets.isEmpty { Task { await Self.ratePhotos(assets, v) } }
+    }
+
+    /// 사진 앱 사진의 별점 바꾸기. 못 하면(권한·iOS 버전) 조용히 넘어간다
+    static func ratePhotos(_ assetIDs: [String], _ value: Int) async {
+        guard #available(iOS 27, *) else { return }
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
+        guard found.count > 0 else { return }
+        let r = PHAsset.Rating(rawValue: value) ?? .unset
+        try? await PHPhotoLibrary.shared().performChanges {
+            found.enumerateObjects { a, _, _ in PHAssetChangeRequest(for: a).rating = r }
+        }
+    }
+
+    /// 별점을 쓸 수 있는 iOS인지 (iOS 27부터 사진 앱 별점)
+    static var ratingsSupported: Bool {
+        if #available(iOS 27, *) { return true }
+        return false
+    }
+
     func delete(_ ids: Set<String>) {
         for id in ids {
             try? FileManager.default.removeItem(at: imageURL(id))
@@ -468,12 +519,15 @@ final class Gallery {
         let toSave = datas
         // ★는 사진 앱에서도 즐겨찾기(하트)로 (전체 접근일 때만 — 추가 전용 권한으로는 못 바꾼다)
         let favs = recs.map { full && $0.fav }
+        // 별점도 사진 앱 별점으로 (iOS 27, 전체 접근일 때)
+        let rates = recs.map { full ? $0.rating : 0 }
         try await PHPhotoLibrary.shared().performChanges {
             var placeholders: [PHObjectPlaceholder] = []
             for (k, d) in toSave.enumerated() {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: d, options: nil)
                 if favs[k] { req.isFavorite = true }
+                if #available(iOS 27, *), rates[k] > 0, let r = PHAsset.Rating(rawValue: rates[k]) { req.rating = r }
                 if let p = req.placeholderForCreatedAsset {
                     placeholders.append(p)
                     made.ids.append(p.localIdentifier)
@@ -494,8 +548,11 @@ final class Gallery {
             // 이름표: 처음 들어온 캐릭터면 그 앨범에 이름표를 앞에
             await syncCards(albumIDs: Set(infos.compactMap { photoIndex.albums[$0.albumKey] }))
         }
-        for r in recs {
-            if let i = items.firstIndex(where: { $0.id == r.id }) { items[i].saved = true }
+        for (k, r) in recs.enumerated() {
+            if let i = items.firstIndex(where: { $0.id == r.id }) {
+                items[i].saved = true
+                if made.ids.count == recs.count { items[i].asset = made.ids[k] }
+            }
         }
         saveIndex()
         if autoDelete {
