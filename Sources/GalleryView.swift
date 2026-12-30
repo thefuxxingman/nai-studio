@@ -54,9 +54,14 @@ struct GalleryView: View {
 
     /// 캐릭터가 아닌 라벨 ("그룹: 칩", "체위: 기승위", "프리셋: 사진 3")
     static func chips(_ r: ImageRecord) -> [String] {
-        r.comp.labels.map(plain).filter { $0.range(of: #"^(캐릭터 )?\d+: "#, options: .regularExpression) == nil && $0.contains(": ") }
+        var out = r.comp.labels.map(plain).filter { $0.range(of: #"^(캐릭터 )?\d+: "#, options: .regularExpression) == nil && $0.contains(": ") }
             .map { $0.replacingOccurrences(of: #" ×-?[0-9.]+$"#, with: "", options: .regularExpression) }
+        // 프리셋이 없는 사진도 '프리셋 › 프리셋 없음'으로 모아 볼 수 있게
+        if r.comp.presetID == nil && !out.contains(where: { $0.hasPrefix("프리셋: ") }) { out.append(noPresetChip) }
+        return out
     }
+
+    static let noPresetChip = "프리셋: " + PhotoAlbums.noPreset
 
     private var filtered: [ImageRecord] {
         let nm = gallery.charNamer()
@@ -88,7 +93,12 @@ struct GalleryView: View {
                 m[parts[0], default: [:]][l, default: 0] += 1
             }
         }
-        return order.map { g in (g, (m[g] ?? [:]).keys.sorted { (m[g]?[$0] ?? 0) > (m[g]?[$1] ?? 0) }) }
+        return order.map { g in
+            var list = (m[g] ?? [:]).keys.sorted { (m[g]?[$0] ?? 0) > (m[g]?[$1] ?? 0) }
+            // '프리셋 없음'은 맨 위에
+            if let i = list.firstIndex(of: Self.noPresetChip) { list.insert(list.remove(at: i), at: 0) }
+            return (g, list)
+        }
     }
 
     private var filterBar: some View {
