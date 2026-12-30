@@ -7,6 +7,17 @@ struct PhotoIndex: Codable {
     var chars: [String: String] = [:]
     /// 프리셋 키 → 앨범 localIdentifier
     var albums: [String: String] = [:]
+    /// 사진 → 직접 옮긴 프리셋 키 (사진 파일 안의 프리셋 정보보다 우선)
+    var presets: [String: String] = [:]
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        chars = try c.decodeIfPresent([String: String].self, forKey: .chars) ?? [:]
+        albums = try c.decodeIfPresent([String: String].self, forKey: .albums) ?? [:]
+        presets = try c.decodeIfPresent([String: String].self, forKey: .presets) ?? [:]
+    }
 }
 
 /// 사진 앱 'NAI Studio 프리셋' 폴더: 프리셋마다 앨범을 두고, 앨범 안에서는 같은 캐릭터끼리 붙여 둔다
@@ -170,6 +181,37 @@ enum PhotoAlbums {
                   let a = try await album(first.info, folder: f, index: &index) else { continue }
             try await insert(g.map { (id: $0.id, char: $0.info.char) }, into: a, index: index)
         }
+    }
+
+    /// 사진들을 다른 프리셋 앨범으로: 다른 프리셋 앨범에서는 빼고, 대상 앨범의 같은 캐릭터 무리 뒤에 끼워 넣는다
+    static func move(_ photos: [(id: String, char: String)], to target: Info, index: inout PhotoIndex) async throws {
+        guard !photos.isEmpty else { return }
+        let f = try await folder()
+        guard let dest = try await album(target, folder: f, index: &index) else { return }
+        let ids = Set(photos.map(\.id))
+        for aid in Set(index.albums.values) where aid != dest.localIdentifier {
+            guard let a = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [aid], options: nil).firstObject else { continue }
+            var rm: [PHAsset] = []
+            PHAsset.fetchAssets(in: a, options: nil).enumerateObjects { x, _, _ in
+                if ids.contains(x.localIdentifier) { rm.append(x) }
+            }
+            guard !rm.isEmpty else { continue }
+            let out = rm
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCollectionChangeRequest(for: a)?.removeAssets(out as NSArray)
+            }
+        }
+        for p in photos {
+            index.chars[p.id] = p.char
+            index.presets[p.id] = target.albumKey
+        }
+        try await insert(photos, into: dest, index: index)
+    }
+
+    /// 프리셋 키(presetID 또는 'name:이름') → 목록의 프리셋
+    static func preset(forKey key: String, lib: Library) -> Preset? {
+        if key.hasPrefix("name:") { return lib.presets.first { $0.name == String(key.dropFirst(5)) } }
+        return lib.presets.first { $0.id == key }
     }
 
     /// 사진 앱의 원본 파일 (iCloud에만 있으면 받아 온다)

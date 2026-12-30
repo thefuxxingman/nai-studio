@@ -8,6 +8,7 @@ struct GalleryView: View {
     @Environment(Generator.self) private var gen
     @Environment(TagDB.self) private var tagDB
     @State private var importing: String?
+    @State private var pickPreset = false
     /// 캐릭터별 정렬의 묶음 순서 (정렬·필터를 바꾸거나 '다시 정렬'할 때만 새로 잡는다)
     @State private var groupOrder: [String] = []
     @State private var selecting = false
@@ -317,8 +318,29 @@ struct GalleryView: View {
                         Spacer()
                         Button { save() } label: { Label("앨범 저장", systemImage: "square.and.arrow.down") }
                             .disabled(sel.isEmpty || saving)
+                        Button { pickPreset = true } label: { Label("프리셋 바꾸기", systemImage: "arrow.left.arrow.right.square") }
+                            .disabled(sel.isEmpty || saving)
                         Button(role: .destructive) { clean = .selected } label: { Image(systemName: "trash") }
                             .disabled(sel.isEmpty)
+                    }
+                }
+            }
+            .sheet(isPresented: $pickPreset) {
+                PresetPickSheet(title: "\(sel.count)장의 프리셋 바꾸기",
+                                note: "고른 사진을 이 프리셋 사진으로 바꿔요. 사진 앱에 저장한 것은 사진 앱의 프리셋 앨범도 옮겨요 (같은 캐릭터끼리 붙여 넣기)") { p in
+                    let ids = sel
+                    saving = true
+                    Task {
+                        do {
+                            let r = try await gallery.movePresetInApp(ids, to: p, lib: store.lib, db: tagDB.ready ? tagDB : nil) { _ in }
+                            gen.message = "\(r.inApp)장을 '\(p.name)'(으)로 바꿨어요" + (r.photos > 0 ? " · 사진 앱 \(r.photos)장도 옮김" : "")
+                        } catch {
+                            gen.message = error.localizedDescription
+                        }
+                        saving = false
+                        selecting = false
+                        sel.removeAll()
+                        freezeGroups()
                     }
                 }
             }

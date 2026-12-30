@@ -128,10 +128,91 @@ struct PhotoAppSection: View {
                 Label(organizing ?? "이미 저장한 것도 프리셋별로 나누기", systemImage: "rectangle.stack.badge.plus")
             }
             .disabled(organizing != nil)
+            PhotoPresetMoveButton()
         } header: {
             Text("사진 앱 프리셋 앨범")
         } footer: {
-            Text("사진 앱에 저장하면 'NAI Studio' 앨범과 함께 'NAI Studio 프리셋' 폴더의 프리셋별 앨범에도 들어가요. 이 기능이 생기기 전에 저장한 사진은 이 버튼으로 나눠요. 앨범 정렬이 '사용자 지정 순서'일 때 같은 캐릭터끼리 붙어 보여요")
+            Text("사진 앱에 저장하면 'NAI Studio' 앨범과 함께 'NAI Studio 프리셋' 폴더의 프리셋별 앨범에도 들어가요. 이 기능이 생기기 전에 저장한 사진은 위 버튼으로 나눠요. 앨범 정렬이 '사용자 지정 순서'일 때 같은 캐릭터끼리 붙어 보여요.\n이 앨범들은 이 앱이 만든 거라 사진 앱에서는 순서를 바꾸거나 다른 앨범으로 옮길 수 없어요. 다른 프리셋으로 옮기려면 '골라서 다른 프리셋으로 옮기기'를 써요 (고르는 화면에서 앨범 탭으로 프리셋 앨범을 열 수 있어요)")
+        }
+    }
+}
+
+/// 옮길 프리셋 고르기
+struct PresetPickSheet: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let note: String
+    let onPick: (Preset) -> Void
+    @State private var q = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(store.lib.presets.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }) { p in
+                        Button {
+                            dismiss()
+                            onPick(p)
+                        } label: {
+                            HStack {
+                                Text(p.name).foregroundStyle(Color.primary)
+                                Spacer()
+                                if p.inRandom { Image(systemName: "dice").font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                } footer: {
+                    Text(note)
+                }
+            }
+            .searchable(text: $q, prompt: "프리셋 이름")
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
+            }
+        }
+    }
+}
+
+/// 사진 앱에서 사진을 골라 다른 프리셋으로 옮기기 (설정 › 사진 앱 프리셋 앨범)
+struct PhotoPresetMoveButton: View {
+    @Environment(Gallery.self) private var gallery
+    @Environment(Store.self) private var store
+    @Environment(Generator.self) private var gen
+    @Environment(TagDB.self) private var tagDB
+    @State private var items: [PhotosPickerItem] = []
+    @State private var picked: [String] = []
+    @State private var choose = false
+    @State private var busy: String?
+
+    var body: some View {
+        PhotosPicker(selection: $items, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
+            Label(busy ?? "골라서 다른 프리셋으로 옮기기", systemImage: "arrow.left.arrow.right.square")
+        }
+        .disabled(busy != nil)
+        .onChange(of: items) {
+            let ids = items.compactMap(\.itemIdentifier)
+            items = []
+            guard !ids.isEmpty else { return }
+            picked = ids
+            choose = true
+        }
+        .sheet(isPresented: $choose) {
+            PresetPickSheet(title: "\(picked.count)장을 옮길 프리셋",
+                            note: "고른 사진을 이 프리셋 앨범으로 옮기고(원래 프리셋 앨범에서는 빠져요), 같은 캐릭터끼리 붙여 넣어요. 이 앱 갤러리에 같은 사진이 남아 있으면 그 사진의 프리셋도 바뀌어요") { p in
+                let ids = picked
+                Task {
+                    do {
+                        let r = try await gallery.movePhotos(ids, to: p, lib: store.lib, db: tagDB.ready ? tagDB : nil) { busy = $0 }
+                        gen.message = "\(r.moved)장을 '\(p.name)' 앨범으로 옮겼어요" + (r.inApp > 0 ? " · 갤러리 \(r.inApp)장도 바꿈" : "")
+                    } catch {
+                        gen.message = error.localizedDescription
+                    }
+                    busy = nil
+                }
+            }
         }
     }
 }

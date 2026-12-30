@@ -127,7 +127,13 @@ final class Gallery {
             progress("가져오는 중 \(k + 1)/\(assets.count)")
             guard let d = await PhotoAlbums.original(a), UIImage(data: d) != nil else { skipped += 1; continue }
             let date = (a.creationDate ?? Date()).addingTimeInterval(Double(k) * 0.001)
-            if try record(fromPNG: d, date: date, fav: a.isFavorite, lib: lib, db: db) != nil { added += 1 } else { skipped += 1 }
+            if let r = try record(fromPNG: d, date: date, fav: a.isFavorite, lib: lib, db: db) {
+                added += 1
+                // 사진 앱에서 다른 프리셋으로 옮겨 둔 사진이면 그 프리셋으로
+                if let key = photoIndex.presets[a.localIdentifier], let p = PhotoAlbums.preset(forKey: key, lib: lib) {
+                    setPreset(ids: [r.id], p, save: false)
+                }
+            } else { skipped += 1 }
         }
         items.sort { $0.date > $1.date }
         saveIndex()
@@ -183,6 +189,89 @@ final class Gallery {
         }
         if n > 0 { saveIndex() }
         return n
+    }
+
+    /// 갤러리 사진들의 프리셋을 바꾼다 (presetID와 '🎲 프리셋: 이름' 라벨)
+    @discardableResult
+    func setPreset(ids: Set<String>, _ p: Preset, save: Bool = true) -> Int {
+        let head = "🎲 프리셋: "
+        var n = 0
+        for i in items.indices where ids.contains(items[i].id) {
+            items[i].comp.presetID = p.id
+            items[i].comp.labels.removeAll { $0.hasPrefix(head) }
+            items[i].comp.labels.insert(head + p.name, at: 0)
+            n += 1
+        }
+        if n > 0 && save { saveIndex() }
+        return n
+    }
+
+    /// 사진 앱 사진들을 다른 프리셋으로 옮긴다: 프리셋 앨범 이동(캐릭터 무리에 끼워 넣기) + 이 앱 갤러리에 같은 사진이 남아 있으면 그 프리셋으로
+    func movePhotos(_ ids: [String], to preset: Preset, lib: Library, db: TagDB?, progress: @escaping (String) -> Void) async throws -> (moved: Int, inApp: Int) {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized else { throw AppError("사진 앱 접근을 '모든 사진'으로 허용해야 옮길 수 있어요") }
+        var assets: [PHAsset] = []
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+        var idx = photoIndex
+        defer {
+            photoIndex = idx
+            savePhotoIndex()
+        }
+        var photos: [(id: String, char: String)] = []
+        var seeds: Set<UInt32> = []
+        for (k, a) in assets.enumerated() {
+            progress("사진 읽는 중 \(k + 1)/\(assets.count)")
+            var char = idx.chars[a.localIdentifier]
+            if let d = await PhotoAlbums.original(a) {
+                if char == nil { char = PhotoAlbums.info(fromPNG: d, lib: lib, db: db)?.char }
+                if let s = PNGMeta.prompt(from: d)?.settings.seed { seeds.insert(UInt32(clamping: s)) }
+            }
+            photos.append((id: a.localIdentifier, char: char ?? "캐릭터 없음"))
+        }
+        progress("앨범 옮기는 중…")
+        let target = PhotoAlbums.Info(preset: preset.name, presetID: preset.id, char: "")
+        try await PhotoAlbums.move(photos, to: target, index: &idx)
+        let inApp = setPreset(ids: Set(items.filter { $0.seed != 0 && seeds.contains($0.seed) }.map(\.id)), preset)
+        return (photos.count, inApp)
+    }
+
+    /// 이 앱 갤러리 사진들의 프리셋을 바꾸고, 사진 앱에 저장한 것은 프리셋 앨범도 옮긴다
+    /// (사진 앱 쪽은 예전 프리셋 앨범에서 시드가 같은 사진을 찾는다)
+    func movePresetInApp(_ ids: Set<String>, to preset: Preset, lib: Library, db: TagDB?, progress: @escaping (String) -> Void) async throws -> (inApp: Int, photos: Int) {
+        let recs = items.filter { ids.contains($0.id) }
+        // 바꾸기 전 앨범 키 (사진 앱 쪽 찾을 곳)
+        var oldKeys: [String: Set<UInt32>] = [:]
+        for r in recs where r.saved && r.seed != 0 {
+            oldKeys[PhotoAlbums.info(for: r, lib: lib, db: db).albumKey, default: []].insert(r.seed)
+        }
+        let n = setPreset(ids: ids, preset)
+        guard !oldKeys.isEmpty else { return (n, 0) }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized else { return (n, 0) }
+        var idx = photoIndex
+        defer {
+            photoIndex = idx
+            savePhotoIndex()
+        }
+        var photos: [(id: String, char: String)] = []
+        for (key, seeds) in oldKeys {
+            guard let aid = idx.albums[key],
+                  let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [aid], options: nil).firstObject else { continue }
+            var assets: [PHAsset] = []
+            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+            var left = seeds
+            for (k, a) in assets.enumerated() where !left.isEmpty {
+                progress("사진 앱에서 찾는 중 \(k + 1)/\(assets.count)")
+                guard let d = await PhotoAlbums.original(a), let s = PNGMeta.prompt(from: d)?.settings.seed else { continue }
+                let seed = UInt32(clamping: s)
+                guard left.contains(seed) else { continue }
+                left.remove(seed)
+                photos.append((id: a.localIdentifier, char: idx.chars[a.localIdentifier] ?? PhotoAlbums.info(fromPNG: d, lib: lib, db: db)?.char ?? "캐릭터 없음"))
+            }
+        }
+        let target = PhotoAlbums.Info(preset: preset.name, presetID: preset.id, char: "")
+        try await PhotoAlbums.move(photos, to: target, index: &idx)
+        return (n, photos.count)
     }
 
     func toggleFav(_ id: String) {
