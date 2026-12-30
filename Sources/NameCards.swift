@@ -572,14 +572,7 @@ extension Gallery {
     func renameCharacterKey(from old: String, to new: String) async {
         guard old != new, !old.isEmpty, !new.isEmpty else { return }
         // 갤러리 라벨 '캐릭터 N: 이름'
-        var changed = false
-        for i in items.indices {
-            for (j, l) in items[i].comp.labels.enumerated() where l.hasPrefix("캐릭터 ") && l.hasSuffix(": " + old) {
-                items[i].comp.labels[j] = String(l.dropLast(old.count)) + new
-                changed = true
-            }
-        }
-        if changed { saveIndex() }
+        relabelCharacter(from: old, to: new)
         // 색
         if let st = store?.lib.cards.styles[old] {
             if store?.lib.cards.styles[new] == nil { store?.lib.cards.styles[new] = st }

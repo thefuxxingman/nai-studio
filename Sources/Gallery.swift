@@ -292,6 +292,18 @@ final class Gallery {
         return (n, photos.count)
     }
 
+    /// 갤러리 라벨 '캐릭터 N: 옛 이름'을 새 이름으로
+    func relabelCharacter(from old: String, to new: String) {
+        var changed = false
+        for i in items.indices {
+            for (j, l) in items[i].comp.labels.enumerated() where l.hasPrefix("캐릭터 ") && l.hasSuffix(": " + old) {
+                items[i].comp.labels[j] = String(l.dropLast(old.count)) + new
+                changed = true
+            }
+        }
+        if changed { saveIndex() }
+    }
+
     func toggleFav(_ id: String) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].fav.toggle()
