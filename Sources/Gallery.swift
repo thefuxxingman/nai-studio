@@ -199,6 +199,20 @@ final class Gallery {
         return n
     }
 
+    /// 사진 앱 프리셋 앨범 제목을 지금 프리셋 이름에 모두 맞춘다 (예전에 이름만 바꿔 두고 앨범은 옛 제목인 것들)
+    func syncPresetAlbumTitles() async -> Int {
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, let lib = store?.lib else { return 0 }
+        var n = 0
+        for (key, aid) in photoIndex.albums {
+            guard let p = lib.presets.first(where: { $0.id == key }),
+                  let a = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [aid], options: nil).firstObject,
+                  a.localizedTitle != p.name else { continue }
+            let title = p.name
+            if (try? await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a)?.title = title }) != nil { n += 1 }
+        }
+        return n
+    }
+
     /// 사진 앱 프리셋 앨범 제목 바꾸기 (앨범 자체·ID는 그대로라 사진과 순서도 그대로)
     func renamePresetAlbum(id: String, from old: String, to new: String) async {
         guard old != new, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }

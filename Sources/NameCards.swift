@@ -422,6 +422,7 @@ extension Gallery {
             store?.saveNow()
         }
         progress("이름표 앨범 정리 중…")
+        _ = await syncPresetAlbumTitles()
         var members = try await dedupeCardAlbum()
         let albums = presetAlbums()
         for (k, a) in albums.enumerated() {

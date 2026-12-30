@@ -81,6 +81,8 @@ struct RootView: View {
                 _ = gallery.refreshCharLabels(lib: store.lib, db: tagDB.ready ? tagDB : nil)
                 UserDefaults.standard.set(true, forKey: "charLabelsFixed1")
             }
+            // 이름만 바꿔 두고 사진 앱 앨범은 옛 제목인 프리셋 앨범 맞추기 (가벼움: 앨범 제목만 비교)
+            _ = await gallery.syncPresetAlbumTitles()
         }
         .task(id: phase) {
             // 화면에 떠 있는 동안 2분마다 Opus 잔량·Anlas 갱신
