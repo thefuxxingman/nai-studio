@@ -260,11 +260,20 @@ enum PhotoAlbums {
         let o = PHFetchOptions()
         o.predicate = NSPredicate(format: "title = %@", allTitle)
         guard let all = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: o).firstObject else { return [] }
+        // 이미 프리셋 앨범('프리셋 없음' 포함)에 들어 있는 사진은 나눈 것으로 본다
+        // (앱을 다시 깔아 기록이 없어져도 PNG의 옛 프리셋대로 다시 나누지 않게)
+        var filed: Set<String> = []
+        let albumIDs = Array(Set(index.albums.values))
+        if !albumIDs.isEmpty {
+            PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: albumIDs, options: nil).enumerateObjects { c, _, _ in
+                PHAsset.fetchAssets(in: c, options: nil).enumerateObjects { a, _, _ in filed.insert(a.localIdentifier) }
+            }
+        }
         var out: [PHAsset] = []
         let opts = PHFetchOptions()
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         PHAsset.fetchAssets(in: all, options: opts).enumerateObjects { a, _, _ in
-            if index.chars[a.localIdentifier] == nil { out.append(a) }
+            if index.chars[a.localIdentifier] == nil && !filed.contains(a.localIdentifier) { out.append(a) }
         }
         return out
     }

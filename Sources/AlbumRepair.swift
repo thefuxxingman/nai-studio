@@ -7,6 +7,46 @@ import Photos
 // 사진 자체는 절대 지우지 않는다.
 
 extension Gallery {
+    /// 폴더 안 기록 없는 앨범 중 지금 프리셋(또는 '프리셋 없음')과 제목이 같은 것을 그대로 잇는다
+    func adoptUnrecordedAlbums(lib: Library) async {
+        let folderList = try? await PhotoAlbums.folder()
+        guard let folder = folderList ?? nil else { return }
+        func exists(_ id: String?) -> Bool {
+            guard let id else { return false }
+            return PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject != nil
+        }
+        let known = Set(photoIndex.albums.values.filter { exists($0) })
+        var byTitle: [String: [PHAssetCollection]] = [:]
+        PHCollection.fetchCollections(in: folder, options: nil).enumerateObjects { c, _, _ in
+            guard let a = c as? PHAssetCollection, !known.contains(a.localIdentifier),
+                  a.localIdentifier != self.photoIndex.cardAlbum, a.localizedTitle != NameCards.albumTitle,
+                  let t = a.localizedTitle else { return }
+            byTitle[t, default: []].append(a)
+        }
+        guard !byTitle.isEmpty else { return }
+        func photoCount(_ a: PHAssetCollection) -> Int {
+            var n = 0
+            PHAsset.fetchAssets(in: a, options: nil).enumerateObjects { x, _, _ in if !self.isCard(x.localIdentifier) { n += 1 } }
+            return n
+        }
+        var targets: [(key: String, title: String, presetID: String?)] = lib.presets.map { (key: $0.id, title: $0.name, presetID: $0.id) }
+        targets.append((key: "none", title: PhotoAlbums.noPreset, presetID: nil))
+        var changed = false
+        for t in targets where !exists(photoIndex.albums[t.key]) {
+            guard let cands = byTitle[t.title], !cands.isEmpty else { continue }
+            let best = cands.max { photoCount($0) < photoCount($1) }!
+            photoIndex.albums[t.key] = best.localIdentifier
+            byTitle[t.title] = cands.filter { $0.localIdentifier != best.localIdentifier }
+            if let pid = t.presetID {
+                PHAsset.fetchAssets(in: best, options: nil).enumerateObjects { x, _, _ in
+                    if !self.isCard(x.localIdentifier) { self.photoIndex.presets[x.localIdentifier] = pid }
+                }
+            }
+            changed = true
+        }
+        if changed { savePhotoIndex() }
+    }
+
     /// 정리하고 남은 것 (설정에 보여 준다)
     var orphanUnknown: Int { photoIndex.orphanUnknown }
     var orphanTitles: [String] { photoIndex.orphanTitles }
@@ -16,6 +56,11 @@ extension Gallery {
     func reconcileOrphanAlbums(atLaunch: Bool, progress: ((String) -> Void)? = nil) async -> (moved: Int, unknown: Int, removed: Int) {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized, let lib = store?.lib else { return (0, 0, 0) }
         let presetIDs = Set(lib.presets.map(\.id))
+
+        // 0) 기록 없는 폴더 앨범 이어 주기 (앱을 다시 깔아 기록이 없어졌을 때):
+        //    제목이 지금 프리셋 이름과 같고 그 프리셋에 이어진 앨범이 아직 없으면, 옮기지 않고 그 앨범을 그대로 잇는다.
+        //    같은 제목이 둘 이상이면 사진이 많은 쪽. 이은 앨범의 사진은 PNG 정보와 달라도 지금 앨범이 맞는 것으로 본다
+        await adoptUnrecordedAlbums(lib: lib)
 
         // 1) 옛 앨범 찾기: 지금 프리셋 id가 아닌 키 + 폴더 안에 있는데 기록에 없는 앨범 ('프리셋 없음'·'이름표' 앨범은 빼고)
         var orphans: [(key: String?, album: PHAssetCollection)] = []

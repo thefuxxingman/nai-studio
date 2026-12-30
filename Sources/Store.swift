@@ -72,10 +72,13 @@ final class Store {
         try? d.write(to: Store.libFile, options: .atomic)
     }
 
-    func exportFile() -> URL? {
+    /// 앱 데이터 내보내기 파일 (사진 앱 앨범 기록도 같이 담는다)
+    func exportFile(photoIndex: PhotoIndex? = nil) -> URL? {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? enc.encode(lib) else { return nil }
+        var out = lib
+        out.photoIndexBackup = photoIndex
+        guard let d = try? enc.encode(out) else { return nil }
         let df = DateFormatter()
         df.dateFormat = "yyyyMMdd-HHmm"
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("NAIStudio-\(df.string(from: Date())).json")

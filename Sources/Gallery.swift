@@ -329,6 +329,24 @@ final class Gallery {
         return (n, photos.count)
     }
 
+    /// 백업의 사진 앱 앨범 기록을 되살린다. 지금 기록(다시 깐 뒤 새로 생긴 것)이 겹치면 지금 것이 이긴다
+    func restorePhotoIndex(_ b: PhotoIndex) {
+        var m = b
+        let cur = photoIndex
+        m.chars.merge(cur.chars) { _, now in now }
+        m.albums.merge(cur.albums) { _, now in now }
+        m.presets.merge(cur.presets) { _, now in now }
+        m.tags.merge(cur.tags) { _, now in now }
+        m.cards.merge(cur.cards) { _, now in now }
+        if let a = cur.cardAlbum { m.cardAlbum = a }
+        m.cardTrash = Array(Set(b.cardTrash + cur.cardTrash))
+        m.albumDeleteDeclined = Array(Set(b.albumDeleteDeclined + cur.albumDeleteDeclined))
+        m.orphanUnknown = cur.orphanUnknown
+        m.orphanTitles = cur.orphanTitles
+        photoIndex = m
+        savePhotoIndex()
+    }
+
     /// 갤러리 캐릭터 이름 풀이: 목록 › 캐릭터의 태그 → 한글 이름 (한 번 만들어 여러 사진에 쓴다)
     func charNamer() -> CharNamer {
         var dict: [String: String] = [:]

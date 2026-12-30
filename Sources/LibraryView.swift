@@ -119,7 +119,7 @@ struct LibraryView: View {
             }
             .keyboardDone()
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear { exportURL = store.exportFile() }
+            .onAppear { exportURL = store.exportFile(photoIndex: gallery.photoIndex) }
             .fileImporter(isPresented: $importing, allowedContentTypes: importMode.types) { result in
                 guard case .success(let url) = result else { return }
                 let ok = url.startAccessingSecurityScopedResource()
@@ -183,8 +183,11 @@ struct LibraryView: View {
         do {
             var lib = try JSONDecoder().decode(Library.self, from: d)
             Seed.migrate(&lib)
+            let backupIndex = lib.photoIndexBackup
+            lib.photoIndexBackup = nil
             store.lib = lib
-            gen.message = "앱 데이터를 불러왔어요"
+            if let backupIndex { gallery.restorePhotoIndex(backupIndex) }
+            gen.message = "앱 데이터를 불러왔어요" + (backupIndex != nil ? " (사진 앱 앨범 기록 포함)" : "")
         } catch {
             gen.message = "앱 데이터 형식이 아니에요"
         }

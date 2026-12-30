@@ -573,6 +573,8 @@ struct Library: Codable {
     var wildDedupe = true
     /// 사진 앱 프리셋 앨범의 캐릭터 이름표 (켜기, 캐릭터별 색)
     var cards = NameCardSettings()
+    /// 앱 데이터 내보내기 때만 담는 사진 앱 앨범 기록 (photos.json). 평소 저장에는 안 넣는다
+    var photoIndexBackup: PhotoIndex?
 
     init(chars: [CharacterTag], rows: [Row], wild: [Wildcard], recipe: Recipe) {
         self.chars = chars
@@ -595,6 +597,7 @@ struct Library: Codable {
         cycle = c.v(.cycle, [:])
         wildDedupe = c.v(.wildDedupe, true)
         cards = c.v(.cards, NameCardSettings())
+        photoIndexBackup = (try? c.decodeIfPresent(PhotoIndex.self, forKey: .photoIndexBackup)) ?? nil
     }
 }
 
