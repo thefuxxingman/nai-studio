@@ -17,6 +17,11 @@ struct PhotoIndex: Codable {
     var cardAlbum: String?
     /// 지우다 만 옛 이름표 (삭제를 취소했을 때). 다음 '다시 맞추기' 때 지운다
     var cardTrash: [String] = []
+    /// 옛 프리셋 앨범 정리에서 프리셋을 못 찾고 남긴 사진 수와 그 앨범 제목 (설정에 보여 준다)
+    var orphanUnknown = 0
+    var orphanTitles: [String] = []
+    /// 앨범 지우기를 취소한 옛 앨범 (앱을 열 때는 다시 묻지 않고, '다시 맞추기' 때 다시)
+    var albumDeleteDeclined: [String] = []
 
     init() {}
 
@@ -29,6 +34,9 @@ struct PhotoIndex: Codable {
         cards = try c.decodeIfPresent([String: String].self, forKey: .cards) ?? [:]
         cardAlbum = try c.decodeIfPresent(String.self, forKey: .cardAlbum)
         cardTrash = try c.decodeIfPresent([String].self, forKey: .cardTrash) ?? []
+        orphanUnknown = try c.decodeIfPresent(Int.self, forKey: .orphanUnknown) ?? 0
+        orphanTitles = try c.decodeIfPresent([String].self, forKey: .orphanTitles) ?? []
+        albumDeleteDeclined = try c.decodeIfPresent([String].self, forKey: .albumDeleteDeclined) ?? []
     }
 }
 

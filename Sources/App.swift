@@ -83,6 +83,8 @@ struct RootView: View {
             }
             // 이름만 바꿔 두고 사진 앱 앨범은 옛 제목인 프리셋 앨범 맞추기 (가벼움: 앨범 제목만 비교)
             _ = await gallery.syncPresetAlbumTitles()
+            // 지금 어느 프리셋과도 안 이어지는 옛 앨범(옛 이름·지운 프리셋) 정리
+            await gallery.reconcileOrphanAlbums(atLaunch: true)
         }
         .task(id: phase) {
             // 화면에 떠 있는 동안 2분마다 Opus 잔량·Anlas 갱신

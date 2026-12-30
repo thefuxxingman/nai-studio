@@ -423,6 +423,7 @@ extension Gallery {
         }
         progress("이름표 앨범 정리 중…")
         _ = await syncPresetAlbumTitles()
+        await reconcileOrphanAlbums(atLaunch: false, progress: progress)
         var members = try await dedupeCardAlbum()
         let albums = presetAlbums()
         for (k, a) in albums.enumerated() {

@@ -130,6 +130,14 @@ struct PhotoAppSection: View {
             }
             .disabled(organizing != nil)
             PhotoPresetMoveButton()
+            if gallery.orphanUnknown > 0 {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("프리셋을 못 찾은 사진 \(gallery.orphanUnknown)장", systemImage: "questionmark.folder")
+                        .foregroundStyle(.orange)
+                    Text("옛 앨범에 그대로 있어요: " + gallery.orphanTitles.joined(separator: ", ") + " · '골라서 다른 프리셋으로 옮기기'로 직접 옮길 수 있어요")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             NavigationLink { NameCardSettingsView() } label: {
                 Label("캐릭터 이름표", systemImage: "person.text.rectangle")
             }
