@@ -194,7 +194,27 @@ final class Gallery {
             n += 1
         }
         if n > 0 { saveIndex() }
+        // 사진 앱 프리셋 앨범 제목도 바로 (예전엔 그 프리셋으로 다음 사진을 저장할 때 바뀌었다)
+        Task { await renamePresetAlbum(id: id, from: old, to: new) }
         return n
+    }
+
+    /// 사진 앱 프리셋 앨범 제목 바꾸기 (앨범 자체·ID는 그대로라 사진과 순서도 그대로)
+    func renamePresetAlbum(id: String, from old: String, to new: String) async {
+        guard old != new, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }
+        for key in [id, "name:" + old] {
+            guard let aid = photoIndex.albums[key],
+                  let a = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [aid], options: nil).firstObject else { continue }
+            if a.localizedTitle != new {
+                try? await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a)?.title = new }
+            }
+            // 이름으로 찾던 앨범이면 새 이름으로 찾게
+            if key.hasPrefix("name:") {
+                photoIndex.albums.removeValue(forKey: key)
+                photoIndex.albums["name:" + new] = aid
+            }
+        }
+        savePhotoIndex()
     }
 
     /// 갤러리 사진들의 프리셋을 바꾼다 (presetID와 '🎲 프리셋: 이름' 라벨)
